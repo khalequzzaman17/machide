@@ -12,6 +12,7 @@ public final class FolderWatcherService: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.machide.folderwatcher", qos: .utility)
 
     private var streams: [UUID: FSEventStreamRef] = [:]
+    private var activeRuleExecutions = Set<UUID>()
 
     public init(
         storageURL: URL? = nil,
@@ -183,6 +184,10 @@ public final class FolderWatcherService: @unchecked Sendable {
             guard let info else { return }
             let box = Unmanaged<StreamBox>.fromOpaque(info).takeUnretainedValue()
             guard let service = box.service else { return }
+            guard !service.activeRuleExecutions.contains(box.rule.id) else { return }
+            service.activeRuleExecutions.insert(box.rule.id)
+            defer { service.activeRuleExecutions.remove(box.rule.id) }
+
             let result = service.applyRule(box.rule, protectedDirectories: box.protectedDirectories)
             if !result.succeededPaths.isEmpty {
                 box.onRuleApplied?(box.rule, result.succeededPaths.count)
@@ -230,21 +235,24 @@ public final class FolderWatcherService: @unchecked Sendable {
 
             for url in contents {
                 let isSymlink = safetyGuard.isSymbolicLink(url)
+                if isSymlink {
+                    continue
+                }
                 var isDir: ObjCBool = false
                 let exists = fm.fileExists(atPath: url.path, isDirectory: &isDir)
                 guard exists else { continue }
 
                 let matchesKind: Bool = switch rule.targetKind {
                 case .allItems: true
-                case .filesOnly: !isDir.boolValue && !isSymlink
-                case .foldersOnly: isDir.boolValue && !isSymlink
+                case .filesOnly: !isDir.boolValue
+                case .foldersOnly: isDir.boolValue
                 }
 
                 if matchesKind {
                     results.append(url)
                 }
 
-                if rule.recursive && isDir.boolValue && !isSymlink {
+                if rule.recursive && isDir.boolValue {
                     scan(url)
                 }
             }

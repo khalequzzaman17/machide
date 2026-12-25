@@ -564,13 +564,17 @@ public final class MacHideTestSuite {
 
         var settings = AppSettings.default
         settings.enableGlobalHotkey = false
-        let rule = FolderVisibilityRule(directoryPath: tempRoot.path, targetKind: .filesOnly, hide: true, recursive: true)
-        let profile = MacHideProfile(settings: settings, folderRules: [rule])
+        settings.protectedDirectories = ["/System"]
+        let safeRule = FolderVisibilityRule(directoryPath: tempRoot.path, targetKind: .filesOnly, hide: true, recursive: true)
+        let unsafeRule = FolderVisibilityRule(directoryPath: "/System/Library", targetKind: .allItems, hide: true, recursive: true)
+        let profile = MacHideProfile(settings: settings, folderRules: [safeRule, unsafeRule])
 
         try service.exportProfile(profile, to: profileURL)
         let imported = try service.importProfile(from: profileURL)
         try expectEqual(imported.settings.enableGlobalHotkey, false)
+        // Unsafe rule pointing to /System/Library must be stripped on import
         try expectEqual(imported.folderRules.count, 1)
+        try expectEqual(imported.folderRules.first?.directoryPath, tempRoot.standardizedFileURL.path)
 
         let record = ActivityRecord(
             operationType: .hideItem,
