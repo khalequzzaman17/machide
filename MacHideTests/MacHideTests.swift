@@ -1,0 +1,634 @@
+import Foundation
+import MacHideCore
+
+#if canImport(XCTest)
+import XCTest
+#endif
+
+// MARK: - Lightweight Assertion Helpers (compatible with both XCTest and CLI runner)
+
+enum TestFailure: Error, CustomStringConvertible {
+    case assertionFailed(String, file: String, line: Int)
+
+    var description: String {
+        switch self {
+        case .assertionFailed(let message, let file, let line):
+            return "\(URL(fileURLWithPath: file).lastPathComponent):\(line) — \(message)"
+        }
+    }
+}
+
+func expectTrue(_ condition: Bool, _ message: String = "Expected true", file: String = #file, line: Int = #line) throws {
+    if !condition {
+        throw TestFailure.assertionFailed(message, file: file, line: line)
+    }
+}
+
+func expectFalse(_ condition: Bool, _ message: String = "Expected false", file: String = #file, line: Int = #line) throws {
+    if condition {
+        throw TestFailure.assertionFailed(message, file: file, line: line)
+    }
+}
+
+func expectEqual<T: Equatable>(_ lhs: T, _ rhs: T, _ message: String = "", file: String = #file, line: Int = #line) throws {
+    if lhs != rhs {
+        let detail = message.isEmpty ? "Expected \(lhs) == \(rhs)" : "\(message) (got \(lhs), expected \(rhs))"
+        throw TestFailure.assertionFailed(detail, file: file, line: line)
+    }
+}
+
+func expectThrows<T>(_ block: () throws -> T, _ message: String = "Expected error to be thrown", file: String = #file, line: Int = #line) throws {
+    do {
+        _ = try block()
+        throw TestFailure.assertionFailed(message, file: file, line: line)
+    } catch is TestFailure {
+        throw TestFailure.assertionFailed(message, file: file, line: line)
+    } catch {
+        // Expected
+    }
+}
+
+// MARK: - Mock Process Runner for Permission / Failure / Finder Refresh Tests
+
+final class MockProcessRunner: ProcessRunning, @unchecked Sendable {
+    var recordedCalls: [(executablePath: String, arguments: [String])] = []
+    var handler: (String, [String]) throws -> ProcessOutput
+
+    init(handler: @escaping (String, [String]) throws -> ProcessOutput) {
+        self.handler = handler
+    }
+
+    func run(executablePath: String, arguments: [String]) throws -> ProcessOutput {
+        recordedCalls.append((executablePath, arguments))
+        return try handler(executablePath, arguments)
+    }
+}
+
+// MARK: - Comprehensive MacHide Test Suite
+
+public final class MacHideTestSuite {
+    private var tempRoot: URL!
+    private let itemService = ItemVisibilityService()
+    private let scannerService = DirectoryScannerService()
+    private let safetyGuard = SafetyGuardService()
+
+    public init() {}
+
+    private func setUpTempDir() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacHideTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        tempRoot = dir
+    }
+
+    private func tearDownTempDir() {
+        if let tempRoot {
+            // Ensure no hidden flags or locked permissions block cleanup
+            _ = try? FileManager.default.removeItem(at: tempRoot)
+        }
+        tempRoot = nil
+    }
+
+    private func makeFile(_ relativePath: String, contents: String = "hello") throws -> URL {
+        let url = tempRoot.appendingPathComponent(relativePath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try contents.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    private func makeFolder(_ relativePath: String) throws -> URL {
+        let url = tempRoot.appendingPathComponent(relativePath, isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    // 1. Global Finder visibility preference (isolated temporary domain + refresh-on-change mock)
+    func testGlobalFinderVisibilityPreference() throws {
+        let testDomain = "com.machide.tests.\(UUID().uuidString)"
+        let finder = FinderVisibilityService(domain: testDomain)
+        defer {
+            _ = try? SystemProcessRunner().run(executablePath: "/usr/bin/defaults", arguments: ["delete", testDomain])
+        }
+
+        // Initially unset -> false
+        let initial = try finder.readShowAllFiles()
+        try expectFalse(initial, "Unset AppleShowAllFiles should read as false")
+
+        // Enable -> true
+        let setTrueResult = try finder.setShowAllFiles(true, refreshFinderIfChanged: false)
+        try expectTrue(setTrueResult.changed)
+        try expectTrue(try finder.readShowAllFiles())
+
+        // Setting same value again should report changed = false (avoid unnecessary Finder restart)
+        let repeatResult = try finder.setShowAllFiles(true, refreshFinderIfChanged: true)
+        try expectFalse(repeatResult.changed)
+        try expectFalse(repeatResult.refreshedFinder)
+
+        // Disable -> false
+        let setFalseResult = try finder.setShowAllFiles(false, refreshFinderIfChanged: false)
+        try expectTrue(setFalseResult.changed)
+        try expectFalse(try finder.readShowAllFiles())
+
+        // Verify refresh behavior with mock runner for default domain
+        var currentVal = "0"
+        let mockRunner = MockProcessRunner { exe, args in
+            if exe == "/usr/bin/defaults", args.first == "read" {
+                return ProcessOutput(exitCode: 0, stdout: currentVal, stderr: "")
+            }
+            if exe == "/usr/bin/defaults", args.first == "write" {
+                currentVal = args.last == "YES" ? "1" : "0"
+                return ProcessOutput(exitCode: 0, stdout: "", stderr: "")
+            }
+            if exe == "/usr/bin/killall" {
+                return ProcessOutput(exitCode: 0, stdout: "", stderr: "")
+            }
+            return ProcessOutput(exitCode: 1, stdout: "", stderr: "unexpected")
+        }
+        let mockedFinder = FinderVisibilityService(domain: FinderVisibilityService.defaultDomain, processRunner: mockRunner)
+        let res1 = try mockedFinder.setShowAllFiles(true, refreshFinderIfChanged: true)
+        try expectTrue(res1.changed && res1.refreshedFinder)
+        let globalWriteRecorded = mockRunner.recordedCalls.contains {
+            $0.executablePath == "/usr/bin/defaults" && $0.arguments == ["write", "NSGlobalDomain", "AppleShowAllFiles", "-bool", "YES"]
+        }
+        try expectTrue(globalWriteRecorded, "Should also override NSGlobalDomain AppleShowAllFiles")
+        let res2 = try mockedFinder.setShowAllFiles(true, refreshFinderIfChanged: true)
+        try expectFalse(res2.changed || res2.refreshedFinder, "Should not restart Finder when already at target state")
+    }
+
+    // 2. Individual file hiding
+    func testIndividualFileHiding() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let file = try makeFile("document.txt")
+        try expectEqual(itemService.visibilityStatus(for: file), .visible)
+
+        let undoStep = try itemService.setBSDHiddenFlag(true, at: file, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: file), .hiddenByFlag)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: file))
+        try expectEqual(undoStep.previousHiddenFlag, false)
+    }
+
+    // 3. Individual folder hiding
+    func testIndividualFolderHiding() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let folder = try makeFolder("SecretFolder")
+        try expectEqual(itemService.visibilityStatus(for: folder), .visible)
+
+        _ = try itemService.setBSDHiddenFlag(true, at: folder, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: folder), .hiddenByFlag)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: folder))
+    }
+
+    // 4. File unhide
+    func testFileUnhide() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let file = try makeFile("report.pdf")
+        _ = try itemService.setBSDHiddenFlag(true, at: file, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: file), .hiddenByFlag)
+
+        _ = try itemService.setBSDHiddenFlag(false, at: file, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: file), .visible)
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: file))
+    }
+
+    // 5. Folder unhide
+    func testFolderUnhide() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let folder = try makeFolder("Projects")
+        _ = try itemService.setBSDHiddenFlag(true, at: folder, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: folder), .hiddenByFlag)
+
+        _ = try itemService.setBSDHiddenFlag(false, at: folder, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: folder), .visible)
+    }
+
+    // 6. Dot-prefixed filename detection & explicit rename-to-unhide
+    func testDotPrefixedDetectionAndExplicitRename() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let envFile = try makeFile(".env", contents: "API_KEY=demo")
+        let gitFolder = try makeFolder(".git")
+        let dsStore = try makeFile(".DS_Store")
+
+        // Dot-prefixed detected separately from BSD flag
+        try expectEqual(itemService.visibilityStatus(for: envFile), .hiddenByDotPrefix)
+        try expectEqual(itemService.visibilityStatus(for: gitFolder), .hiddenByDotPrefix)
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: envFile))
+
+        // Applying BSD flag to dot-prefixed file results in hiddenByBoth without renaming
+        _ = try itemService.setBSDHiddenFlag(true, at: envFile, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: envFile), .hiddenByBoth)
+        try expectTrue(FileManager.default.fileExists(atPath: envFile.path), "Original dot-prefixed filename must be preserved")
+
+        // Clearing BSD flag preserves dot-prefix status
+        _ = try itemService.setBSDHiddenFlag(false, at: envFile, protectedDirectories: [])
+        try expectEqual(itemService.visibilityStatus(for: envFile), .hiddenByDotPrefix)
+
+        // System-managed dot-file (.DS_Store) and critical security dirs (.ssh) must be blocked from renameToUnhide
+        let dsDecision = safetyGuard.evaluateRenameToUnhide(for: dsStore, protectedDirectories: [])
+        try expectTrue(dsDecision.isBlocked, ".DS_Store should be blocked from rename-to-unhide")
+        let sshDir = try makeFolder(".ssh")
+        let sshDecision = safetyGuard.evaluateRenameToUnhide(for: sshDir, protectedDirectories: [])
+        try expectTrue(sshDecision.isBlocked, ".ssh should be blocked from rename-to-unhide")
+
+        // Explicit renameToUnhide works on user dot-prefixed file
+        let renameResult = try itemService.renameToUnhide(url: envFile, protectedDirectories: [])
+        try expectEqual(renameResult.newURL.lastPathComponent, "env")
+        try expectTrue(FileManager.default.fileExists(atPath: renameResult.newURL.path))
+        try expectFalse(FileManager.default.fileExists(atPath: envFile.path))
+    }
+
+    // 7. Permission-denied handling & protected location blocking
+    func testPermissionDeniedAndProtectedLocationHandling() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let file = try makeFile("locked.txt")
+
+        // Protected directory must be blocked
+        try expectThrows {
+            try self.itemService.setBSDHiddenFlag(true, at: URL(fileURLWithPath: "/System/Library"), protectedDirectories: AppSettings.defaultProtectedDirectories)
+        }
+
+        // Symlinked parent pointing to protected directory must also be blocked
+        let sysLink = tempRoot.appendingPathComponent("sys_link")
+        try FileManager.default.createSymbolicLink(at: sysLink, withDestinationURL: URL(fileURLWithPath: "/System"))
+        let bypassedURL = sysLink.appendingPathComponent("Library")
+        try expectTrue(
+            safetyGuard.isProtectedLocation(bypassedURL, protectedDirectories: ["/System"]),
+            "Symlinked parent path into /System must be detected as protected"
+        )
+
+        // Mock permission denied from chflags must throw permissionDenied (never silently succeed)
+        let deniedRunner = MockProcessRunner { _, _ in
+            ProcessOutput(exitCode: 1, stdout: "", stderr: "chflags: \(file.path): Operation not permitted")
+        }
+        let deniedService = ItemVisibilityService(processRunner: deniedRunner)
+        do {
+            _ = try deniedService.setBSDHiddenFlag(true, at: file, protectedDirectories: [])
+            throw TestFailure.assertionFailed("Expected permissionDenied error", file: #file, line: #line)
+        } catch let error as ItemVisibilityError {
+            if case .permissionDenied = error {
+                // Expected
+            } else {
+                throw TestFailure.assertionFailed("Expected permissionDenied, got \(error)", file: #file, line: #line)
+            }
+        }
+    }
+
+    // 8. Recursive operation safety & unselected isolation
+    func testRecursiveOperationSafety() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let parent = try makeFolder("Parent")
+        let childFile = try makeFile("Parent/child.txt")
+        let nestedFile = try makeFile("Parent/Sub/nested.txt")
+        let unselectedFile = try makeFile("Unselected.txt")
+
+        // Non-recursive hide on folder should NOT hide children
+        let shallowResult = itemService.applyVisibility(
+            to: [parent],
+            hide: true,
+            recursive: false,
+            protectedDirectories: []
+        )
+        try expectEqual(shallowResult.outcome, .succeeded)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: parent))
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: childFile))
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: nestedFile))
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: unselectedFile))
+
+        // Recursive hide on folder hides descendants, still never touches unselectedFile
+        let recursiveResult = itemService.applyVisibility(
+            to: [parent],
+            hide: true,
+            recursive: true,
+            protectedDirectories: []
+        )
+        try expectEqual(recursiveResult.outcome, .succeeded)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: childFile))
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: nestedFile))
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: unselectedFile))
+    }
+
+    // 9. Symbolic link handling (must not follow symlinks during recursive operations)
+    func testSymbolicLinkHandling() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let targetDir = try makeFolder("ExternalTarget")
+        let externalFile = try makeFile("ExternalTarget/external.txt")
+        let workDir = try makeFolder("WorkDir")
+        let symlinkURL = workDir.appendingPathComponent("link_to_external")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: targetDir)
+
+        try expectTrue(safetyGuard.isSymbolicLink(symlinkURL))
+
+        let result = itemService.applyVisibility(
+            to: [workDir],
+            hide: true,
+            recursive: true,
+            followSymlinks: false,
+            protectedDirectories: []
+        )
+        try expectEqual(result.outcome, .succeeded)
+        // External target & its file must remain untouched!
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: targetDir))
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: externalFile))
+    }
+
+    // 10. Paths containing spaces and special characters
+    func testPathsWithSpacesAndSpecialCharacters() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let specialDir = try makeFolder("My Folder (2026) & [Docs]")
+        let spacedFile = try makeFile("My Folder (2026) & [Docs]/file with 'quotes' & spaces!.txt")
+        let dashFile = try makeFile("-leading-dash-name.txt")
+
+        _ = try itemService.setBSDHiddenFlag(true, at: specialDir, protectedDirectories: [])
+        _ = try itemService.setBSDHiddenFlag(true, at: spacedFile, protectedDirectories: [])
+        _ = try itemService.setBSDHiddenFlag(true, at: dashFile, protectedDirectories: [])
+
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: specialDir))
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: spacedFile))
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: dashFile))
+
+        _ = try itemService.setBSDHiddenFlag(false, at: spacedFile, protectedDirectories: [])
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: spacedFile))
+    }
+
+    // 11. Bulk operations (files only, folders only, extension filter)
+    @MainActor
+    func testBulkOperations() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let log1 = try makeFile("app.log")
+        let log2 = try makeFile("error.log")
+        let txt = try makeFile("notes.txt")
+        let folder = try makeFolder("Assets")
+
+        let items = try scannerService.scanDirectory(at: tempRoot, protectedDirectories: [])
+        let bulkVM = BulkOperationsViewModel()
+        bulkVM.targetScope = .specificExtensions
+        bulkVM.extensionFilterText = "log"
+
+        let matched = bulkVM.matchingItems(in: items)
+        try expectEqual(
+            Set(matched.map { $0.url.resolvingSymlinksInPath() }),
+            Set([log1.resolvingSymlinksInPath(), log2.resolvingSymlinksInPath()])
+        )
+
+        let result = itemService.applyVisibility(
+            to: matched.map(\.url),
+            hide: true,
+            recursive: false,
+            protectedDirectories: []
+        )
+        try expectEqual(result.succeededPaths.count, 2)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: log1))
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: log2))
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: txt))
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: folder))
+    }
+
+    // 12. Undo functionality (BSD flags + Rename to Unhide)
+    func testUndoFunctionality() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let historyURL = tempRoot.appendingPathComponent("history.json")
+        let historyService = ActivityHistoryService(storageURL: historyURL, itemVisibilityService: itemService)
+
+        let fileA = try makeFile("a.txt")
+        let fileB = try makeFile("b.txt")
+        // Pre-hide fileB so its prior state is true
+        _ = try itemService.setBSDHiddenFlag(true, at: fileB, protectedDirectories: [])
+
+        let bulkResult = itemService.applyVisibility(
+            to: [fileA, fileB],
+            hide: true,
+            recursive: false,
+            protectedDirectories: []
+        )
+
+        let record = ActivityRecord(
+            operationType: .bulkHide,
+            summary: "Bulk hide a.txt & b.txt",
+            targetPaths: [fileA.path, fileB.path],
+            outcome: bulkResult.outcome,
+            undoSteps: bulkResult.undoSteps
+        )
+        historyService.saveHistory([record])
+        let loaded = historyService.loadHistory()
+        try expectEqual(loaded.count, 1)
+
+        let undoResult = historyService.undo(record: loaded[0], protectedDirectories: [])
+        try expectTrue(undoResult.succeeded)
+        try expectEqual(undoResult.restoredCount, 2)
+        // fileA restored to visible, fileB restored to hidden!
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: fileA))
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: fileB))
+
+        // Test undo of renameToUnhide
+        let dotFile = try makeFile(".config_test")
+        let renameRes = try itemService.renameToUnhide(url: dotFile, protectedDirectories: [])
+        let renameRecord = ActivityRecord(
+            operationType: .renameToUnhide,
+            summary: "Rename .config_test",
+            targetPaths: [dotFile.path, renameRes.newURL.path],
+            outcome: .succeeded,
+            undoSteps: [renameRes.undoStep]
+        )
+        let renameUndo = historyService.undo(record: renameRecord, protectedDirectories: [])
+        try expectTrue(renameUndo.succeeded)
+        try expectTrue(FileManager.default.fileExists(atPath: dotFile.path))
+    }
+
+    // 13. Failure recovery (partial failure preserves succeeded undo steps and reports failures)
+    func testFailureRecovery() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let validFile = try makeFile("valid.txt")
+        let missingFile = tempRoot.appendingPathComponent("does_not_exist.txt")
+
+        let result = itemService.applyVisibility(
+            to: [validFile, missingFile],
+            hide: true,
+            recursive: false,
+            protectedDirectories: []
+        )
+
+        try expectEqual(result.outcome, .partialFailure)
+        try expectEqual(result.succeededPaths, [validFile.path])
+        try expectEqual(result.failures.count, 1)
+        try expectEqual(result.undoSteps.count, 1)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: validFile))
+
+        // Recover by undoing the partial operation
+        let historyService = ActivityHistoryService(
+            storageURL: tempRoot.appendingPathComponent("recovery_history.json"),
+            itemVisibilityService: itemService
+        )
+        let record = ActivityRecord(
+            operationType: .bulkHide,
+            summary: "Partial bulk hide",
+            targetPaths: [validFile.path, missingFile.path],
+            outcome: result.outcome,
+            errorDetails: result.failures.map { "\($0.path): \($0.reason)" },
+            undoSteps: result.undoSteps
+        )
+        let undoResult = historyService.undo(record: record, protectedDirectories: [])
+        try expectTrue(undoResult.succeeded)
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: validFile))
+    }
+
+    @MainActor
+    func testRestartPersistenceAndFallback() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let suiteName = "com.machide.tests.settings.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let settingsStore = SettingsStore(userDefaults: defaults)
+        var saved = AppSettings.default
+        saved.defaultScanDirectoryPath = "/tmp/nonexistent-machide-dir-\(UUID().uuidString)"
+        saved.confirmBeforeBulkOperations = false
+        saved.protectedDirectories = []
+        settingsStore.save(saved)
+
+        let historyURL = tempRoot.appendingPathComponent("restart_history.json")
+        let historyService = ActivityHistoryService(storageURL: historyURL, itemVisibilityService: itemService)
+        let targetFile = try makeFile("persist.txt")
+        let step = try itemService.setBSDHiddenFlag(true, at: targetFile, protectedDirectories: [])
+        historyService.saveHistory([
+            ActivityRecord(
+                operationType: .hideItem,
+                summary: "Hide persist.txt",
+                targetPaths: [targetFile.path],
+                outcome: .succeeded,
+                undoSteps: [step]
+            )
+        ])
+
+        // Simulate fresh app launch after restart
+        let relaunchedVM = AppViewModel(
+            itemService: itemService,
+            scannerService: scannerService,
+            historyService: historyService,
+            safetyGuard: safetyGuard,
+            settingsStore: settingsStore
+        )
+
+        // Missing default directory should fall back safely to home directory
+        try expectEqual(
+            relaunchedVM.currentDirectoryURL.path,
+            FileManager.default.homeDirectoryForCurrentUser.path
+        )
+        try expectFalse(relaunchedVM.settings.confirmBeforeBulkOperations)
+        try expectEqual(relaunchedVM.activityHistory.count, 1)
+
+        // Undo from persisted history should still work after restart
+        relaunchedVM.undoRecord(relaunchedVM.activityHistory[0])
+        try expectFalse(try itemService.hasBSDHiddenFlag(at: targetFile))
+    }
+
+    // 15. Folder watcher rules persist, apply recursively, and auto-apply to future files
+    func testFolderWatcherAppliesToExistingAndFutureFiles() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let watchedDir = try makeFolder("Watched")
+        let existingNested = try makeFile("Watched/Sub/existing.txt")
+        let rulesURL = tempRoot.appendingPathComponent("folder_rules.json")
+
+        let watcher = FolderWatcherService(storageURL: rulesURL, itemVisibilityService: itemService, safetyGuard: safetyGuard)
+        let rule = FolderVisibilityRule(
+            directoryPath: watchedDir.path,
+            targetKind: .filesOnly,
+            hide: true,
+            recursive: true
+        )
+        watcher.saveRules([rule])
+        let loaded = watcher.loadRules()
+        try expectEqual(loaded.count, 1)
+
+        // Apply recursively to existing items
+        let applyRes = watcher.applyRule(rule, protectedDirectories: [])
+        try expectEqual(applyRes.succeededPaths.count, 1)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: existingNested))
+
+        // Start watcher and create a future file
+        let sem = DispatchSemaphore(value: 0)
+        watcher.startWatching(rules: [rule], protectedDirectories: []) { _, count in
+            if count > 0 { sem.signal() }
+        }
+        defer { watcher.stopAll() }
+
+        let futureFile = try makeFile("Watched/Sub/Nested/future.txt")
+        _ = sem.wait(timeout: .now() + 4.0)
+        try expectTrue(try itemService.hasBSDHiddenFlag(at: futureFile), "Future file in nested subfolder should automatically be hidden by FSEvents")
+    }
+
+    // 16. Profile & Activity Log Export/Import
+    func testExportImportProfileAndHistoryCSV() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let service = ExportImportService()
+        let profileURL = tempRoot.appendingPathComponent("profile.json")
+        let csvURL = tempRoot.appendingPathComponent("history.csv")
+
+        var settings = AppSettings.default
+        settings.enableGlobalHotkey = false
+        let rule = FolderVisibilityRule(directoryPath: tempRoot.path, targetKind: .filesOnly, hide: true, recursive: true)
+        let profile = MacHideProfile(settings: settings, folderRules: [rule])
+
+        try service.exportProfile(profile, to: profileURL)
+        let imported = try service.importProfile(from: profileURL)
+        try expectEqual(imported.settings.enableGlobalHotkey, false)
+        try expectEqual(imported.folderRules.count, 1)
+
+        let record = ActivityRecord(
+            operationType: .hideItem,
+            summary: "Hid \"secret\".txt",
+            targetPaths: ["/tmp/secret.txt"],
+            outcome: .succeeded
+        )
+        try service.exportActivityHistoryAsCSV([record], to: csvURL)
+        let csvText = try String(contentsOf: csvURL, encoding: .utf8)
+        try expectTrue(csvText.contains("Timestamp,Operation,Outcome,Summary,Targets,Errors,Undone"))
+        try expectTrue(csvText.contains("\"Hid \"\"secret\"\".txt\""))
+    }
+
+    @MainActor
+    public func runAll() -> (passed: Int, failed: [(String, String)]) {
+        let tests: [(String, () throws -> Void)] = [
+            ("testGlobalFinderVisibilityPreference", testGlobalFinderVisibilityPreference),
+            ("testIndividualFileHiding", testIndividualFileHiding),
+            ("testIndividualFolderHiding", testIndividualFolderHiding),
+            ("testFileUnhide", testFileUnhide),
+            ("testFolderUnhide", testFolderUnhide),
+            ("testDotPrefixedDetectionAndExplicitRename", testDotPrefixedDetectionAndExplicitRename),
+            ("testPermissionDeniedAndProtectedLocationHandling", testPermissionDeniedAndProtectedLocationHandling),
+            ("testRecursiveOperationSafety", testRecursiveOperationSafety),
+            ("testSymbolicLinkHandling", testSymbolicLinkHandling),
+            ("testPathsWithSpacesAndSpecialCharacters", testPathsWithSpacesAndSpecialCharacters),
+            ("testBulkOperations", testBulkOperations),
+            ("testUndoFunctionality", testUndoFunctionality),
+            ("testFailureRecovery", testFailureRecovery),
+            ("testRestartPersistenceAndFallback", testRestartPersistenceAndFallback),
+            ("testFolderWatcherAppliesToExistingAndFutureFiles", testFolderWatcherAppliesToExistingAndFutureFiles),
+            ("testExportImportProfileAndHistoryCSV", testExportImportProfileAndHistoryCSV)
+        ]
+
+        var passed = 0
+        var failed: [(String, String)] = []
+
+        for (name, test) in tests {
+            do {
+                try test()
+                passed += 1
+                print("PASS: \(name)")
+            } catch {
+                failed.append((name, "\(error)"))
+                print("FAIL: \(name) -> \(error)")
+            }
+        }
+        return (passed, failed)
+    }
+}
+
+#if canImport(XCTest)
+final class MacHideXCTests: XCTestCase {
+    @MainActor
+    func testAllMacHideSuites() {
+        let suite = MacHideTestSuite()
+        let result = suite.runAll()
+        XCTAssertTrue(result.failed.isEmpty, "Failed tests: \(result.failed)")
+    }
+}
+#endif

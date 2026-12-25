@@ -1,0 +1,108 @@
+import Foundation
+
+/// User-configurable preferences for MacHide.
+public struct AppSettings: Codable, Equatable, Sendable {
+    public var defaultScanDirectoryPath: String
+    public var confirmBeforeBulkOperations: Bool
+    public var allowRecursiveOperationsByDefault: Bool
+    public var followSymbolicLinksRecursively: Bool
+    public var protectedDirectories: [String]
+    public var autoRefreshFinderOnGlobalChange: Bool
+    public var launchAtLogin: Bool
+    public var enableGlobalHotkey: Bool
+    public var maxHistoryEntries: Int
+
+    public static var defaultProtectedDirectories: [String] {
+        [
+            "/System",
+            "/Library",
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/private",
+            "/dev",
+            "/var",
+            "/cores",
+            "/Applications"
+        ]
+    }
+
+    public static var `default`: AppSettings {
+        AppSettings(
+            defaultScanDirectoryPath: FileManager.default.homeDirectoryForCurrentUser.path,
+            confirmBeforeBulkOperations: true,
+            allowRecursiveOperationsByDefault: false,
+            followSymbolicLinksRecursively: false,
+            protectedDirectories: defaultProtectedDirectories,
+            autoRefreshFinderOnGlobalChange: true,
+            launchAtLogin: false,
+            enableGlobalHotkey: true,
+            maxHistoryEntries: 500
+        )
+    }
+
+    public init(
+        defaultScanDirectoryPath: String,
+        confirmBeforeBulkOperations: Bool,
+        allowRecursiveOperationsByDefault: Bool,
+        followSymbolicLinksRecursively: Bool,
+        protectedDirectories: [String],
+        autoRefreshFinderOnGlobalChange: Bool,
+        launchAtLogin: Bool,
+        enableGlobalHotkey: Bool = true,
+        maxHistoryEntries: Int
+    ) {
+        self.defaultScanDirectoryPath = defaultScanDirectoryPath
+        self.confirmBeforeBulkOperations = confirmBeforeBulkOperations
+        self.allowRecursiveOperationsByDefault = allowRecursiveOperationsByDefault
+        self.followSymbolicLinksRecursively = followSymbolicLinksRecursively
+        self.protectedDirectories = protectedDirectories
+        self.autoRefreshFinderOnGlobalChange = autoRefreshFinderOnGlobalChange
+        self.launchAtLogin = launchAtLogin
+        self.enableGlobalHotkey = enableGlobalHotkey
+        self.maxHistoryEntries = maxHistoryEntries
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = AppSettings.default
+        defaultScanDirectoryPath = try container.decodeIfPresent(String.self, forKey: .defaultScanDirectoryPath) ?? defaults.defaultScanDirectoryPath
+        confirmBeforeBulkOperations = try container.decodeIfPresent(Bool.self, forKey: .confirmBeforeBulkOperations) ?? defaults.confirmBeforeBulkOperations
+        allowRecursiveOperationsByDefault = try container.decodeIfPresent(Bool.self, forKey: .allowRecursiveOperationsByDefault) ?? defaults.allowRecursiveOperationsByDefault
+        followSymbolicLinksRecursively = try container.decodeIfPresent(Bool.self, forKey: .followSymbolicLinksRecursively) ?? defaults.followSymbolicLinksRecursively
+        protectedDirectories = try container.decodeIfPresent([String].self, forKey: .protectedDirectories) ?? defaults.protectedDirectories
+        autoRefreshFinderOnGlobalChange = try container.decodeIfPresent(Bool.self, forKey: .autoRefreshFinderOnGlobalChange) ?? defaults.autoRefreshFinderOnGlobalChange
+        launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
+        enableGlobalHotkey = try container.decodeIfPresent(Bool.self, forKey: .enableGlobalHotkey) ?? defaults.enableGlobalHotkey
+        maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? defaults.maxHistoryEntries
+    }
+}
+
+/// Primary sidebar navigation destinations.
+public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case dashboard = "Dashboard"
+    case fileExplorer = "File Explorer"
+    case hiddenItems = "Hidden Items"
+    case bulkOperations = "Bulk Operations"
+    case activityHistory = "Activity History"
+    case settings = "Settings"
+
+    public var id: String { rawValue }
+
+    public var systemImage: String {
+        switch self {
+        case .dashboard:
+            return "square.grid.2x2.fill"
+        case .fileExplorer:
+            return "folder.fill"
+        case .hiddenItems:
+            return "eye.slash.fill"
+        case .bulkOperations:
+            return "slider.horizontal.3"
+        case .activityHistory:
+            return "clock.arrow.circlepath"
+        case .settings:
+            return "gearshape.fill"
+        }
+    }
+}

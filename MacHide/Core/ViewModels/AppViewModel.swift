@@ -1,0 +1,682 @@
+import Foundation
+import Combine
+
+/// Confirmation request presented before potentially impactful or recursive operations.
+public struct PendingOperationConfirmation: Identifiable, Sendable {
+    public let id = UUID()
+    public let title: String
+    public let message: String
+    public let confirmButtonTitle: String
+    public let isDestructiveStyle: Bool
+    public let onConfirm: @MainActor @Sendable () -> Void
+
+    public init(
+        title: String,
+        message: String,
+        confirmButtonTitle: String,
+        isDestructiveStyle: Bool = false,
+        onConfirm: @escaping @MainActor @Sendable () -> Void
+    ) {
+        self.title = title
+        self.message = message
+        self.confirmButtonTitle = confirmButtonTitle
+        self.isDestructiveStyle = isDestructiveStyle
+        self.onConfirm = onConfirm
+    }
+}
+
+/// Root MVVM ViewModel coordinating MacHide's visibility engines, scanning, history, and settings.
+@MainActor
+public final class AppViewModel: ObservableObject {
+    @Published public var selectedSidebarItem: SidebarItem = .dashboard
+    @Published public var settings: AppSettings
+    @Published public var currentDirectoryURL: URL
+    @Published public var scannedItems: [FileItem] = []
+    @Published public var scanSummary: ScanSummary
+    @Published public var finderShowAllFiles: Bool = false
+    @Published public var activityHistory: [ActivityRecord] = []
+    @Published public var folderRules: [FolderVisibilityRule] = []
+    @Published public var isScanning: Bool = false
+    @Published public var isPerformingOperation: Bool = false
+    @Published public var operationProgressText: String?
+    @Published public var statusBannerMessage: String?
+    @Published public var statusBannerIsError: Bool = false
+    @Published public var pendingConfirmation: PendingOperationConfirmation?
+
+    public let finderService: FinderVisibilityService
+    public let itemService: ItemVisibilityService
+    public let scannerService: DirectoryScannerService
+    public let historyService: ActivityHistoryService
+    public let safetyGuard: SafetyGuardService
+    public let settingsStore: SettingsStore
+    public let launchAtLoginService: LaunchAtLoginService
+    public let folderWatcherService: FolderWatcherService
+    public let hotkeyService: GlobalHotkeyService
+    public let exportImportService: ExportImportService
+
+    public init(
+        finderService: FinderVisibilityService = FinderVisibilityService(),
+        itemService: ItemVisibilityService = ItemVisibilityService(),
+        scannerService: DirectoryScannerService = DirectoryScannerService(),
+        historyService: ActivityHistoryService = ActivityHistoryService(),
+        safetyGuard: SafetyGuardService = SafetyGuardService(),
+        settingsStore: SettingsStore = SettingsStore(),
+        launchAtLoginService: LaunchAtLoginService = LaunchAtLoginService(),
+        folderWatcherService: FolderWatcherService = FolderWatcherService(),
+        hotkeyService: GlobalHotkeyService = GlobalHotkeyService(),
+        exportImportService: ExportImportService = ExportImportService()
+    ) {
+        self.finderService = finderService
+        self.itemService = itemService
+        self.scannerService = scannerService
+        self.historyService = historyService
+        self.safetyGuard = safetyGuard
+        self.settingsStore = settingsStore
+        self.launchAtLoginService = launchAtLoginService
+        self.folderWatcherService = folderWatcherService
+        self.hotkeyService = hotkeyService
+        self.exportImportService = exportImportService
+
+        var loadedSettings = settingsStore.load()
+        var initialURL = URL(fileURLWithPath: loadedSettings.defaultScanDirectoryPath)
+        var isDir: ObjCBool = false
+        if !FileManager.default.fileExists(atPath: initialURL.path, isDirectory: &isDir) || !isDir.boolValue {
+            initialURL = FileManager.default.homeDirectoryForCurrentUser
+            loadedSettings.defaultScanDirectoryPath = initialURL.path
+        }
+
+        self.settings = loadedSettings
+        self.currentDirectoryURL = initialURL
+        self.scanSummary = ScanSummary(directoryURL: initialURL)
+        self.activityHistory = historyService.loadHistory()
+        self.folderRules = folderWatcherService.loadRules()
+    }
+
+    public func bootstrap() {
+        if launchAtLoginService.isAvailableInCurrentContext {
+            settings.launchAtLogin = launchAtLoginService.isEnabled()
+        }
+        refreshFinderStatus()
+        scanCurrentDirectory()
+        startFolderWatchers()
+        syncGlobalHotkey()
+    }
+
+    public func syncGlobalHotkey() {
+        if settings.enableGlobalHotkey {
+            hotkeyService.registerToggleShortcut { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.setGlobalFinderVisibility(!self.finderShowAllFiles)
+                }
+            }
+        } else {
+            hotkeyService.unregister()
+        }
+    }
+
+    // MARK: - Export & Import
+
+    public func exportProfile(to url: URL) {
+        do {
+            let profile = MacHideProfile(settings: settings, folderRules: folderRules)
+            try exportImportService.exportProfile(profile, to: url)
+            showBanner("Exported MacHide profile to '\(url.lastPathComponent)'.", isError: false)
+        } catch {
+            showBanner("Failed to export profile: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    public func importProfile(from url: URL) {
+        do {
+            let profile = try exportImportService.importProfile(from: url)
+            settings = profile.settings
+            folderRules = profile.folderRules
+            saveSettings()
+            folderWatcherService.saveRules(folderRules)
+            startFolderWatchers()
+            syncGlobalHotkey()
+            scanCurrentDirectory()
+            showBanner("Imported profile (\(folderRules.count) folder rule(s)).", isError: false)
+        } catch {
+            showBanner("Failed to import profile: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    public func exportHistoryJSON(to url: URL) {
+        do {
+            try exportImportService.exportActivityHistoryAsJSON(activityHistory, to: url)
+            showBanner("Exported activity history JSON.", isError: false)
+        } catch {
+            showBanner("Export failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    public func exportHistoryCSV(to url: URL) {
+        do {
+            try exportImportService.exportActivityHistoryAsCSV(activityHistory, to: url)
+            showBanner("Exported activity history CSV.", isError: false)
+        } catch {
+            showBanner("Export failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    // MARK: - Folder Rules & Background Watching
+
+    public func startFolderWatchers() {
+        folderWatcherService.startWatching(
+            rules: folderRules,
+            protectedDirectories: settings.protectedDirectories
+        ) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.scanCurrentDirectory()
+            }
+        }
+    }
+
+    public func addOrUpdateFolderRule(
+        directoryURL: URL,
+        targetKind: FolderVisibilityRule.TargetKind,
+        hide: Bool,
+        recursive: Bool
+    ) {
+        let cleanPath = directoryURL.standardizedFileURL.path
+        folderRules.removeAll { $0.directoryPath == cleanPath && $0.targetKind == targetKind }
+        let rule = FolderVisibilityRule(
+            directoryPath: cleanPath,
+            targetKind: targetKind,
+            hide: hide,
+            recursive: recursive
+        )
+        folderRules.insert(rule, at: 0)
+        folderWatcherService.saveRules(folderRules)
+        startFolderWatchers()
+    }
+
+    public func removeFolderRule(_ rule: FolderVisibilityRule) {
+        folderRules.removeAll { $0.id == rule.id }
+        folderWatcherService.saveRules(folderRules)
+        startFolderWatchers()
+        showBanner("Removed auto-apply rule for '\(URL(fileURLWithPath: rule.directoryPath).lastPathComponent)'.", isError: false)
+    }
+
+    // MARK: - Scanning & Navigation
+
+    public func navigateTo(_ url: URL) {
+        currentDirectoryURL = url
+        scanCurrentDirectory()
+    }
+
+    public func navigateUp() {
+        let parent = currentDirectoryURL.deletingLastPathComponent()
+        if parent.path != currentDirectoryURL.path {
+            navigateTo(parent)
+        }
+    }
+
+    public func scanCurrentDirectory(recursive: Bool = false) {
+        let targetURL = currentDirectoryURL
+        let followSymlinks = settings.followSymbolicLinksRecursively
+        let protectedDirs = settings.protectedDirectories
+        let scanner = scannerService
+
+        isScanning = true
+        operationProgressText = "Scanning \(targetURL.lastPathComponent)..."
+
+        Task { [weak self] in
+            let result: Result<[FileItem], Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    try scanner.scanDirectory(
+                        at: targetURL,
+                        recursive: recursive,
+                        followSymlinks: followSymlinks,
+                        protectedDirectories: protectedDirs
+                    )
+                }
+            }.value
+
+            guard let self else { return }
+            self.isScanning = false
+            self.operationProgressText = nil
+
+            switch result {
+            case .success(let items):
+                // Only apply if user hasn't navigated away while scanning
+                if self.currentDirectoryURL == targetURL {
+                    self.scannedItems = items
+                    self.scanSummary = ScanSummary.from(items: items, directoryURL: targetURL)
+                }
+            case .failure(let error):
+                self.showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    // MARK: - Global Finder Visibility
+
+    public func refreshFinderStatus() {
+        do {
+            finderShowAllFiles = try finderService.readShowAllFiles()
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    public func setGlobalFinderVisibility(_ showAll: Bool) {
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+
+        do {
+            let previousState = try finderService.readShowAllFiles()
+            let result = try finderService.setShowAllFiles(
+                showAll,
+                refreshFinderIfChanged: settings.autoRefreshFinderOnGlobalChange
+            )
+            finderShowAllFiles = showAll
+
+            if result.changed {
+                let record = ActivityRecord(
+                    operationType: showAll ? .globalFinderShow : .globalFinderHide,
+                    summary: showAll
+                        ? "Enabled global Finder hidden items visibility (AppleShowAllFiles = YES)"
+                        : "Disabled global Finder hidden items visibility (AppleShowAllFiles = NO)",
+                    targetPaths: ["com.apple.finder AppleShowAllFiles"],
+                    outcome: .succeeded,
+                    undoSteps: [
+                        ActivityRecord.UndoStep(
+                            kind: .setGlobalFinderVisibility,
+                            targetPath: "com.apple.finder AppleShowAllFiles",
+                            previousGlobalFinderShowAll: previousState
+                        )
+                    ]
+                )
+                recordActivity(record)
+                let refreshNote = result.refreshedFinder ? " Finder refreshed." : ""
+                showBanner("Global Finder visibility updated.\(refreshNote)", isError: false)
+            } else {
+                showBanner("Finder visibility is already \(showAll ? "showing" : "hiding") hidden items.", isError: false)
+            }
+        } catch {
+            let record = ActivityRecord(
+                operationType: showAll ? .globalFinderShow : .globalFinderHide,
+                summary: "Failed to update global Finder visibility",
+                targetPaths: ["com.apple.finder AppleShowAllFiles"],
+                outcome: .failed,
+                errorDetails: [error.localizedDescription]
+            )
+            recordActivity(record)
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    public func refreshFinderManually() {
+        do {
+            try finderService.refreshFinder()
+            showBanner("Finder refreshed.", isError: false)
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Dashboard File/Folder Quick Actions
+
+    public func setVisibilityForScannedItems(
+        hide: Bool,
+        filesOnly: Bool = false,
+        foldersOnly: Bool = false,
+        recursive: Bool = false,
+        watchFutureItems: Bool = false
+    ) {
+        let targetKind: FolderVisibilityRule.TargetKind = filesOnly ? .filesOnly : (foldersOnly ? .foldersOnly : .allItems)
+        let dirURL = currentDirectoryURL
+
+        if recursive {
+            let noun = filesOnly ? "files" : (foldersOnly ? "folders" : "items")
+            let actionWord = hide ? "Hide" : "Show"
+            let executeRecursive: @MainActor @Sendable () -> Void = { [weak self] in
+                guard let self else { return }
+                if watchFutureItems {
+                    self.addOrUpdateFolderRule(
+                        directoryURL: dirURL,
+                        targetKind: targetKind,
+                        hide: hide,
+                        recursive: true
+                    )
+                }
+                let rule = FolderVisibilityRule(
+                    directoryPath: dirURL.standardizedFileURL.path,
+                    targetKind: targetKind,
+                    hide: hide,
+                    recursive: true
+                )
+                let protectedDirs = self.settings.protectedDirectories
+                let watcher = self.folderWatcherService
+                self.isPerformingOperation = true
+                self.operationProgressText = "\(actionWord) \(noun) across entire directory..."
+
+                Task { [weak self] in
+                    let result = await Task.detached(priority: .userInitiated) {
+                        watcher.applyRule(rule, protectedDirectories: protectedDirs)
+                    }.value
+                    guard let self else { return }
+                    self.isPerformingOperation = false
+                    self.operationProgressText = nil
+
+                    let summary = "\(actionWord) \(noun) recursively in \(dirURL.lastPathComponent) (\(result.succeededPaths.count) updated, \(result.failures.count) failed)"
+                    self.recordActivity(ActivityRecord(
+                        operationType: hide ? .bulkHide : .bulkShow,
+                        summary: summary,
+                        targetPaths: [dirURL.path],
+                        outcome: result.outcome,
+                        errorDetails: result.failures.map { "\($0.path): \($0.reason)" },
+                        undoSteps: result.undoSteps
+                    ))
+                    self.scanCurrentDirectory()
+                    self.showBanner(summary, isError: !result.failures.isEmpty)
+                }
+            }
+
+            pendingConfirmation = PendingOperationConfirmation(
+                title: "\(actionWord) All \(noun.capitalized) Recursively?",
+                message: "This will \(hide ? "hide" : "show") all matching \(noun) in '\(dirURL.lastPathComponent)' and every subfolder\(watchFutureItems ? ", and keep watching for future \(noun)" : "").",
+                confirmButtonTitle: "\(actionWord) Entirely",
+                isDestructiveStyle: true,
+                onConfirm: executeRecursive
+            )
+            return
+        }
+
+        let targets = scannedItems.filter { item in
+            if filesOnly && item.itemType != .file { return false }
+            if foldersOnly && item.itemType != .folder { return false }
+            // Only act on items whose BSD flag needs changing
+            return item.visibilityStatus.hasBSDFlag != hide
+        }
+
+        guard !targets.isEmpty else {
+            if watchFutureItems {
+                addOrUpdateFolderRule(directoryURL: dirURL, targetKind: targetKind, hide: hide, recursive: false)
+            }
+            if !hide {
+                let dotPrefixed = scannedItems.filter { item in
+                    if filesOnly && item.itemType != .file { return false }
+                    if foldersOnly && item.itemType != .folder { return false }
+                    return item.visibilityStatus.isDotPrefixed
+                }
+                if !dotPrefixed.isEmpty && !finderShowAllFiles {
+                    pendingConfirmation = PendingOperationConfirmation(
+                        title: "Dot-Prefixed Items Detected",
+                        message: "\(dotPrefixed.count) item(s) (such as .env or .htaccess) are hidden by their leading dot (.). Clearing BSD flags does not reveal dot-prefixed items in Finder. Enable Global Finder Visibility (Show All Hidden Items) to view them in Finder without renaming?",
+                        confirmButtonTitle: "Show All in Finder",
+                        onConfirm: { [weak self] in
+                            self?.setGlobalFinderVisibility(true)
+                        }
+                    )
+                    return
+                }
+            }
+            showBanner(watchFutureItems ? "Watcher rule saved for future items in '\(dirURL.lastPathComponent)'." : "No matching items in '\(dirURL.lastPathComponent)' need to be updated.", isError: false)
+            return
+        }
+
+        let noun = filesOnly ? "files" : (foldersOnly ? "folders" : "items")
+        let actionWord = hide ? "Hide" : "Show"
+
+        let execute: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self else { return }
+            if watchFutureItems {
+                self.addOrUpdateFolderRule(directoryURL: dirURL, targetKind: targetKind, hide: hide, recursive: false)
+            }
+            self.executeVisibilityChange(
+                urls: targets.map(\.url),
+                hide: hide,
+                recursive: false,
+                operationType: hide ? .bulkHide : .bulkShow,
+                summaryPrefix: "\(actionWord) \(noun) in \(dirURL.lastPathComponent)"
+            )
+        }
+
+        if settings.confirmBeforeBulkOperations {
+            pendingConfirmation = PendingOperationConfirmation(
+                title: "\(actionWord) \(targets.count) \(noun)?",
+                message: "This will update the BSD hidden flag (chflags \(hide ? "hidden" : "nohidden")) on \(targets.count) \(noun) in '\(currentDirectoryURL.lastPathComponent)'. Filenames will not be modified.",
+                confirmButtonTitle: "\(actionWord) \(targets.count) \(noun)",
+                onConfirm: execute
+            )
+        } else {
+            execute()
+        }
+    }
+
+    // MARK: - Individual & Bulk Visibility Execution
+
+    public func executeVisibilityChange(
+        urls: [URL],
+        hide: Bool,
+        recursive: Bool,
+        operationType: ActivityRecord.OperationType? = nil,
+        summaryPrefix: String? = nil
+    ) {
+        guard !urls.isEmpty else { return }
+
+        let runOperation: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self else { return }
+            let followSymlinks = self.settings.followSymbolicLinksRecursively
+            let protectedDirs = self.settings.protectedDirectories
+            let service = self.itemService
+
+            self.isPerformingOperation = true
+            self.operationProgressText = "\(hide ? "Hiding" : "Showing") \(urls.count) item(s)\(recursive ? " recursively" : "")..."
+
+            Task { [weak self] in
+                let result = await Task.detached(priority: .userInitiated) {
+                    service.applyVisibility(
+                        to: urls,
+                        hide: hide,
+                        recursive: recursive,
+                        followSymlinks: followSymlinks,
+                        protectedDirectories: protectedDirs
+                    )
+                }.value
+
+                guard let self else { return }
+                self.isPerformingOperation = false
+                self.operationProgressText = nil
+
+                let opType: ActivityRecord.OperationType = operationType ?? (
+                    urls.count == 1 && !recursive
+                        ? (hide ? .hideItem : .showItem)
+                        : (hide ? .bulkHide : .bulkShow)
+                )
+
+                let actionLabel = hide ? "Hid" : "Unhid"
+                let prefix = summaryPrefix ?? "\(actionLabel) \(result.succeededPaths.count) item(s)"
+                let summary = result.failures.isEmpty
+                    ? "\(prefix) (\(result.succeededPaths.count) succeeded)"
+                    : "\(prefix) (\(result.succeededPaths.count) succeeded, \(result.failures.count) failed)"
+
+                let record = ActivityRecord(
+                    operationType: opType,
+                    summary: summary,
+                    targetPaths: urls.map(\.path),
+                    outcome: result.outcome,
+                    errorDetails: result.failures.map { "\($0.path): \($0.reason)" },
+                    undoSteps: result.undoSteps
+                )
+                self.recordActivity(record)
+                self.scanCurrentDirectory()
+
+                if result.failures.isEmpty {
+                    let hasDotPrefixed = !hide && urls.contains { $0.lastPathComponent.hasPrefix(".") }
+                    if hasDotPrefixed && !self.finderShowAllFiles {
+                        self.showBanner("\(summary). Note: dot-prefixed items (.env, .htaccess) also require 'Show All Hidden Items' in Dashboard or 'Rename to Unhide' to appear in Finder.", isError: false)
+                    } else {
+                        self.showBanner(summary, isError: false)
+                    }
+                } else {
+                    self.showBanner("\(summary). Check Activity History for details.", isError: true)
+                }
+            }
+        }
+
+        if recursive {
+            pendingConfirmation = PendingOperationConfirmation(
+                title: "Confirm Recursive Operation",
+                message: "You are about to recursively \(hide ? "hide" : "show") \(urls.count) selected item(s) and all nested contents. Symbolic links will \(settings.followSymbolicLinksRecursively ? "be followed" : "NOT be followed").",
+                confirmButtonTitle: "Apply Recursively",
+                isDestructiveStyle: true,
+                onConfirm: runOperation
+            )
+        } else {
+            runOperation()
+        }
+    }
+
+    public func requestRenameToUnhide(item: FileItem) {
+        let decision = safetyGuard.evaluateRenameToUnhide(
+            for: item.url,
+            protectedDirectories: settings.protectedDirectories
+        )
+        if case .blocked(let reason) = decision {
+            showBanner(reason, isError: true)
+            return
+        }
+
+        guard let proposed = safetyGuard.proposedVisibleName(for: item.name) else {
+            showBanner("Cannot determine a valid visible name for '\(item.name)'.", isError: true)
+            return
+        }
+
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Rename Dot-Prefixed Item?",
+            message: "Dot-prefixed files are hidden by macOS filename convention, not BSD flags. Renaming '\(item.name)' to '\(proposed)' will make it visible in Finder and Terminal. Tools that expect '\(item.name)' (like .env or .git) may stop finding it.",
+            confirmButtonTitle: "Rename to '\(proposed)'",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performRenameToUnhide(item: item)
+            }
+        )
+    }
+
+    private func performRenameToUnhide(item: FileItem) {
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+
+        do {
+            let result = try itemService.renameToUnhide(
+                url: item.url,
+                protectedDirectories: settings.protectedDirectories
+            )
+            let record = ActivityRecord(
+                operationType: .renameToUnhide,
+                summary: "Renamed '\(item.name)' to '\(result.newURL.lastPathComponent)'",
+                targetPaths: [item.url.path, result.newURL.path],
+                outcome: .succeeded,
+                undoSteps: [result.undoStep]
+            )
+            recordActivity(record)
+            scanCurrentDirectory()
+            showBanner("Renamed '\(item.name)' to '\(result.newURL.lastPathComponent)'.", isError: false)
+        } catch {
+            let record = ActivityRecord(
+                operationType: .renameToUnhide,
+                summary: "Failed to rename '\(item.name)'",
+                targetPaths: [item.url.path],
+                outcome: .failed,
+                errorDetails: [error.localizedDescription]
+            )
+            recordActivity(record)
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    // MARK: - Activity History & Undo
+
+    public func undoRecord(_ record: ActivityRecord) {
+        guard record.canUndo else { return }
+        isPerformingOperation = true
+        defer { isPerformingOperation = false }
+
+        let result = historyService.undo(
+            record: record,
+            protectedDirectories: settings.protectedDirectories,
+            refreshFinderOnGlobalChange: settings.autoRefreshFinderOnGlobalChange
+        )
+
+        if let idx = activityHistory.firstIndex(where: { $0.id == record.id }) {
+            activityHistory[idx].isUndone = result.succeeded
+        }
+
+        let undoLog = ActivityRecord(
+            operationType: .undo,
+            summary: "Undid '\(record.summary)' (\(result.restoredCount) restored, \(result.failures.count) failed)",
+            targetPaths: record.targetPaths,
+            outcome: result.failures.isEmpty ? .succeeded : (result.restoredCount > 0 ? .partialFailure : .failed),
+            errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+        )
+        recordActivity(undoLog)
+        refreshFinderStatus()
+        scanCurrentDirectory()
+
+        if result.succeeded {
+            showBanner("Undid operation successfully.", isError: false)
+        } else {
+            showBanner("Undo completed with \(result.failures.count) failure(s).", isError: true)
+        }
+    }
+
+    public func clearActivityHistory() {
+        activityHistory = []
+        historyService.clearHistory()
+        showBanner("Activity history cleared.", isError: false)
+    }
+
+    private func recordActivity(_ record: ActivityRecord) {
+        activityHistory.insert(record, at: 0)
+        if activityHistory.count > settings.maxHistoryEntries {
+            activityHistory = Array(activityHistory.prefix(settings.maxHistoryEntries))
+        }
+        historyService.saveHistory(activityHistory, maxEntries: settings.maxHistoryEntries)
+    }
+
+    // MARK: - Settings
+
+    public func saveSettings() {
+        settingsStore.save(settings)
+        syncGlobalHotkey()
+        do {
+            try launchAtLoginService.setEnabled(settings.launchAtLogin)
+        } catch {
+            showBanner("Saved settings, but Launch at Login failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    public func addProtectedDirectory(_ path: String) {
+        let clean = URL(fileURLWithPath: path).standardizedFileURL.path
+        guard !clean.isEmpty, !settings.protectedDirectories.contains(clean) else { return }
+        settings.protectedDirectories.append(clean)
+        saveSettings()
+        scanCurrentDirectory()
+    }
+
+    public func removeProtectedDirectory(_ path: String) {
+        settings.protectedDirectories.removeAll { $0 == path }
+        saveSettings()
+        scanCurrentDirectory()
+    }
+
+    public func resetProtectedDirectories() {
+        settings.protectedDirectories = AppSettings.defaultProtectedDirectories
+        saveSettings()
+        scanCurrentDirectory()
+    }
+
+    public func showBanner(_ message: String, isError: Bool) {
+        statusBannerMessage = message
+        statusBannerIsError = isError
+    }
+
+    public func dismissBanner() {
+        statusBannerMessage = nil
+    }
+}
