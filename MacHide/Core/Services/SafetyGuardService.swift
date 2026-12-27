@@ -46,9 +46,32 @@ public struct SafetyGuardService: Sendable {
         ".gnupg"
     ]
 
+    /// Standard macOS user root folders whose own visibility must not be bulk-toggled,
+    /// while normal user files/folders inside them remain manageable.
+    public static let protectedUserRootFolderNames: Set<String> = [
+        "Applications",
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Library",
+        "Movies",
+        "Music",
+        "Pictures",
+        "Public",
+        ".Trash"
+    ]
+
+    /// Home subdirectories whose entire subtree is protected by default.
+    public static let protectedHomeSubtreeNames: Set<String> = [
+        "Library",
+        ".ssh",
+        ".gnupg"
+    ]
+
     public init() {}
 
-    /// Checks whether a URL resides inside a protected system or user-configured directory.
+    /// Checks whether a URL is the user's home directory, a protected macOS user root folder,
+    /// or inside a protected system or user-configured directory.
     /// Resolves symlinks on the parent path to prevent symlink-based bypasses.
     public func isProtectedLocation(_ url: URL, protectedDirectories: [String]) -> Bool {
         let standardizedPath = url.standardizedFileURL.path
@@ -59,6 +82,31 @@ public struct SafetyGuardService: Sendable {
 
         if standardizedPath == "/" || parentResolvedPath == "/" {
             return true
+        }
+
+        let homeURL = FileManager.default.homeDirectoryForCurrentUser
+        let cleanHome = homeURL.standardizedFileURL.path
+        let resolvedHome = homeURL.resolvingSymlinksInPath().standardizedFileURL.path
+
+        for candidate in [standardizedPath, parentResolvedPath] {
+            if candidate == cleanHome || candidate == resolvedHome {
+                return true
+            }
+            for rootName in Self.protectedUserRootFolderNames {
+                let cleanRoot = "\(cleanHome)/\(rootName)"
+                let resolvedRoot = "\(resolvedHome)/\(rootName)"
+                if candidate == cleanRoot || candidate == resolvedRoot {
+                    return true
+                }
+            }
+            for subtreeName in Self.protectedHomeSubtreeNames {
+                let cleanSubtree = "\(cleanHome)/\(subtreeName)"
+                let resolvedSubtree = "\(resolvedHome)/\(subtreeName)"
+                if candidate == cleanSubtree || candidate == resolvedSubtree
+                    || candidate.hasPrefix(cleanSubtree + "/") || candidate.hasPrefix(resolvedSubtree + "/") {
+                    return true
+                }
+            }
         }
 
         for protected in protectedDirectories {

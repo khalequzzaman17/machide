@@ -13,7 +13,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var maxHistoryEntries: Int
 
     public static var defaultProtectedDirectories: [String] {
-        [
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return [
             "/System",
             "/Library",
             "/usr",
@@ -23,7 +24,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
             "/dev",
             "/var",
             "/cores",
-            "/Applications"
+            "/Applications",
+            "\(home)/Library",
+            "\(home)/.ssh",
+            "\(home)/.gnupg"
         ]
     }
 

@@ -221,7 +221,7 @@ struct DashboardView: View {
                     )
                 } label: {
                     Label(
-                        visibleFiles > 0 ? "Hide Hidden Files Only (\(visibleFiles))" : "Hide Hidden Files Only",
+                        visibleFiles > 0 ? "Hide Visible Files Only (\(visibleFiles))" : "Hide Visible Files Only",
                         systemImage: "eye.slash"
                     )
                     .frame(maxWidth: .infinity)
@@ -257,7 +257,7 @@ struct DashboardView: View {
                     )
                 } label: {
                     Label(
-                        visibleFolders > 0 ? "Hide Hidden Folders Only (\(visibleFolders))" : "Hide Hidden Folders Only",
+                        visibleFolders > 0 ? "Hide Visible Folders Only (\(visibleFolders))" : "Hide Visible Folders Only",
                         systemImage: "folder.fill.badge.minus"
                     )
                     .frame(maxWidth: .infinity)

@@ -588,6 +588,42 @@ public final class MacHideTestSuite {
         try expectTrue(csvText.contains("\"Hid \"\"secret\"\".txt\""))
     }
 
+    // 17. Home directory & standard macOS user root folder protections
+    func testHomeDirectoryAndUserRootFolderProtections() throws {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let protectedDirs = AppSettings.defaultProtectedDirectories
+
+        // Home directory itself and standard macOS user root folders must be protected
+        try expectTrue(safetyGuard.isProtectedLocation(home, protectedDirectories: protectedDirs))
+        for name in ["Desktop", "Documents", "Downloads", "Applications", "Library", "Movies", "Music", "Pictures", "Public", ".Trash", ".ssh", ".gnupg"] {
+            let folderURL = home.appendingPathComponent(name)
+            try expectTrue(
+                safetyGuard.isProtectedLocation(folderURL, protectedDirectories: protectedDirs),
+                "Expected ~/\(name) to be protected"
+            )
+        }
+
+        // Normal user files/folders inside ~/Desktop or ~/Documents should still be allowed
+        try expectFalse(
+            safetyGuard.isProtectedLocation(home.appendingPathComponent("Desktop/SecretNote.txt"), protectedDirectories: protectedDirs),
+            "Items inside ~/Desktop should remain manageable"
+        )
+        try expectFalse(
+            safetyGuard.isProtectedLocation(home.appendingPathComponent("Documents/PrivateProject"), protectedDirectories: protectedDirs),
+            "Items inside ~/Documents should remain manageable"
+        )
+
+        // Subtrees under ~/.ssh, ~/.gnupg, and ~/Library must remain protected
+        try expectTrue(
+            safetyGuard.isProtectedLocation(home.appendingPathComponent(".ssh/id_ed25519"), protectedDirectories: protectedDirs),
+            "Files inside ~/.ssh must be protected"
+        )
+        try expectTrue(
+            safetyGuard.isProtectedLocation(home.appendingPathComponent("Library/Preferences"), protectedDirectories: protectedDirs),
+            "Subfolders inside ~/Library must be protected"
+        )
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -606,7 +642,8 @@ public final class MacHideTestSuite {
             ("testFailureRecovery", testFailureRecovery),
             ("testRestartPersistenceAndFallback", testRestartPersistenceAndFallback),
             ("testFolderWatcherAppliesToExistingAndFutureFiles", testFolderWatcherAppliesToExistingAndFutureFiles),
-            ("testExportImportProfileAndHistoryCSV", testExportImportProfileAndHistoryCSV)
+            ("testExportImportProfileAndHistoryCSV", testExportImportProfileAndHistoryCSV),
+            ("testHomeDirectoryAndUserRootFolderProtections", testHomeDirectoryAndUserRootFolderProtections)
         ]
 
         var passed = 0

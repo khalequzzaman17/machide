@@ -387,8 +387,11 @@ public final class AppViewModel: ObservableObject {
         }
 
         let targets = scannedItems.filter { item in
+            if item.isProtectedLocation || item.isSystemManaged { return false }
             if filesOnly && item.itemType != .file { return false }
             if foldersOnly && item.itemType != .folder { return false }
+            // Dot-prefixed items are already hidden by macOS; avoid adding redundant BSD hidden flags in bulk hide.
+            if hide && item.visibilityStatus.isDotPrefixed { return false }
             // Only act on items whose BSD flag needs changing
             return item.visibilityStatus.hasBSDFlag != hide
         }
@@ -436,11 +439,16 @@ public final class AppViewModel: ObservableObject {
             )
         }
 
-        if settings.confirmBeforeBulkOperations {
+        let isHomeDirectory = dirURL.standardizedFileURL.path == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        if settings.confirmBeforeBulkOperations || (isHomeDirectory && hide) {
+            let homeWarning = (isHomeDirectory && hide)
+                ? " Warning: You are modifying your Home directory directly; protected system/user folders are skipped."
+                : ""
             pendingConfirmation = PendingOperationConfirmation(
                 title: "\(actionWord) \(targets.count) \(noun)?",
-                message: "This will update the BSD hidden flag (chflags \(hide ? "hidden" : "nohidden")) on \(targets.count) \(noun) in '\(currentDirectoryURL.lastPathComponent)'. Filenames will not be modified.",
+                message: "This will update the BSD hidden flag (chflags \(hide ? "hidden" : "nohidden")) on \(targets.count) \(noun) in '\(currentDirectoryURL.lastPathComponent)'. Filenames will not be modified.\(homeWarning)",
                 confirmButtonTitle: "\(actionWord) \(targets.count) \(noun)",
+                isDestructiveStyle: isHomeDirectory && hide,
                 onConfirm: execute
             )
         } else {
