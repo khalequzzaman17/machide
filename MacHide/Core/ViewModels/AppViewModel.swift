@@ -36,7 +36,9 @@ public final class AppViewModel: ObservableObject {
     @Published public var finderShowAllFiles: Bool = false
     @Published public var activityHistory: [ActivityRecord] = []
     @Published public var folderRules: [FolderVisibilityRule] = []
+    @Published public var installedApps: [InstalledAppInfo] = []
     @Published public var isScanning: Bool = false
+    @Published public var isScanningApps: Bool = false
     @Published public var isPerformingOperation: Bool = false
     @Published public var operationProgressText: String?
     @Published public var statusBannerMessage: String?
@@ -53,6 +55,7 @@ public final class AppViewModel: ObservableObject {
     public let folderWatcherService: FolderWatcherService
     public let hotkeyService: GlobalHotkeyService
     public let exportImportService: ExportImportService
+    public let uninstallerService: AppUninstallerService
 
     public init(
         finderService: FinderVisibilityService = FinderVisibilityService(),
@@ -64,7 +67,8 @@ public final class AppViewModel: ObservableObject {
         launchAtLoginService: LaunchAtLoginService = LaunchAtLoginService(),
         folderWatcherService: FolderWatcherService = FolderWatcherService(),
         hotkeyService: GlobalHotkeyService = GlobalHotkeyService(),
-        exportImportService: ExportImportService = ExportImportService()
+        exportImportService: ExportImportService = ExportImportService(),
+        uninstallerService: AppUninstallerService = AppUninstallerService()
     ) {
         self.finderService = finderService
         self.itemService = itemService
@@ -76,6 +80,7 @@ public final class AppViewModel: ObservableObject {
         self.folderWatcherService = folderWatcherService
         self.hotkeyService = hotkeyService
         self.exportImportService = exportImportService
+        self.uninstallerService = uninstallerService
 
         var loadedSettings = settingsStore.load()
         var initialURL = URL(fileURLWithPath: loadedSettings.defaultScanDirectoryPath)
@@ -719,5 +724,138 @@ public final class AppViewModel: ObservableObject {
 
     public func dismissBanner() {
         statusBannerMessage = nil
+    }
+
+    // MARK: - App Uninstaller
+
+    public func scanInstalledApps() {
+        guard !isScanningApps else { return }
+        isScanningApps = true
+        let service = uninstallerService
+        Task { [weak self] in
+            let apps = await Task.detached(priority: .userInitiated) {
+                service.discoverInstalledApps()
+            }.value
+            guard let self else { return }
+            self.installedApps = apps
+            self.isScanningApps = false
+        }
+    }
+
+    public func scanLeftovers(for appID: String) {
+        guard let idx = installedApps.firstIndex(where: { $0.id == appID }) else { return }
+        let app = installedApps[idx]
+        let service = uninstallerService
+        Task { [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                service.scanAssociatedItems(for: app)
+            }.value
+            guard let self, let currentIdx = self.installedApps.firstIndex(where: { $0.id == appID }) else { return }
+            self.installedApps[currentIdx].associatedItems = items
+            self.installedApps[currentIdx].hasScannedLeftovers = true
+            self.installedApps[currentIdx].isRunning = service.isAppRunning(
+                bundleIdentifier: app.bundleIdentifier,
+                bundleURL: app.bundleURL
+            )
+        }
+    }
+
+    public func toggleAssociatedItem(appID: String, itemID: UUID) {
+        guard let appIdx = installedApps.firstIndex(where: { $0.id == appID }),
+              let itemIdx = installedApps[appIdx].associatedItems.firstIndex(where: { $0.id == itemID }) else { return }
+        installedApps[appIdx].associatedItems[itemIdx].isSelected.toggle()
+    }
+
+    public func setAllAssociatedItemsSelected(appID: String, selected: Bool) {
+        guard let appIdx = installedApps.firstIndex(where: { $0.id == appID }) else { return }
+        for itemIdx in installedApps[appIdx].associatedItems.indices {
+            if !selected || !installedApps[appIdx].associatedItems[itemIdx].requiresElevatedPermissions {
+                installedApps[appIdx].associatedItems[itemIdx].isSelected = selected
+            }
+        }
+    }
+
+    public func requestUninstallApp(_ app: InstalledAppInfo) {
+        let selected = app.associatedItems.filter(\.isSelected)
+        guard !selected.isEmpty else {
+            showBanner("Select at least one item to uninstall.", isError: true)
+            return
+        }
+        let sizeText = ByteCountFormatter.string(fromByteCount: app.selectedRemovalSize, countStyle: .file)
+        let runningNote = app.isRunning ? " '\(app.name)' is currently running and will be quit first." : ""
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Uninstall \(app.name)?",
+            message: "This will move \(selected.count) selected item(s) (\(sizeText)) to the Trash.\(runningNote) You can still recover items from the Trash if needed.",
+            confirmButtonTitle: app.isRunning ? "Quit & Move to Trash" : "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performUninstallApp(app, selectedIDs: Set(selected.map(\.id)), isReset: false)
+            }
+        )
+    }
+
+    public func requestResetApp(_ app: InstalledAppInfo) {
+        let resettable = app.associatedItems.filter {
+            $0.category != .applicationBundle && $0.category != .receipts && !$0.requiresElevatedPermissions
+        }
+        guard !resettable.isEmpty else {
+            showBanner("No resettable user data or caches found for '\(app.name)'.", isError: false)
+            return
+        }
+        let bytes = resettable.reduce(0) { $0 + $1.size }
+        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        let runningNote = app.isRunning ? " '\(app.name)' will be quit first." : ""
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Reset \(app.name)?",
+            message: "This keeps '\(app.name).app' installed and moves \(resettable.count) preference/cache/container item(s) (\(sizeText)) to the Trash.\(runningNote)",
+            confirmButtonTitle: "Reset App Data",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performUninstallApp(app, selectedIDs: Set(resettable.map(\.id)), isReset: true)
+            }
+        )
+    }
+
+    private func performUninstallApp(_ app: InstalledAppInfo, selectedIDs: Set<UUID>, isReset: Bool) {
+        let service = uninstallerService
+        isPerformingOperation = true
+        operationProgressText = "\(isReset ? "Resetting" : "Uninstalling") \(app.name)..."
+
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.uninstallApp(app, selectedItemIDs: selectedIDs, terminateIfRunning: true)
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            let verb = isReset ? "Reset" : "Uninstalled"
+            let summary = result.failures.isEmpty
+                ? "\(verb) \(app.name) (\(result.trashedPaths.count) item(s) moved to Trash, \(sizeText) freed)"
+                : "\(verb) \(app.name) (\(result.trashedPaths.count) trashed, \(result.failures.count) failed)"
+
+            self.recordActivity(ActivityRecord(
+                operationType: isReset ? .resetApp : .uninstallApp,
+                summary: summary,
+                targetPaths: result.trashedPaths.isEmpty ? [app.bundleURL.path] : result.trashedPaths,
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+
+            if isReset {
+                self.scanLeftovers(for: app.id)
+            } else {
+                let appStillExists = FileManager.default.fileExists(atPath: app.bundleURL.path)
+                if !appStillExists {
+                    self.installedApps.removeAll { $0.id == app.id }
+                } else {
+                    self.scanLeftovers(for: app.id)
+                }
+            }
+
+            self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
     }
 }

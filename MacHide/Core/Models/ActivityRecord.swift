@@ -10,6 +10,8 @@ public struct ActivityRecord: Identifiable, Codable, Equatable, Sendable {
         case renameToUnhide = "Rename to Unhide"
         case globalFinderShow = "Finder: Show All Hidden"
         case globalFinderHide = "Finder: Hide All Hidden"
+        case uninstallApp = "Uninstall App"
+        case resetApp = "Reset App"
         case undo = "Undo Operation"
     }
 

@@ -63,6 +63,8 @@ struct MainContentView: View {
                         HiddenItemsView(viewModel: viewModel)
                     case .bulkOperations:
                         BulkOperationsView(viewModel: viewModel)
+                    case .appUninstaller:
+                        AppUninstallerView(viewModel: viewModel)
                     case .activityHistory:
                         ActivityHistoryView(viewModel: viewModel)
                     case .settings:

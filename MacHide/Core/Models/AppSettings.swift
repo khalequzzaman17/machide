@@ -93,6 +93,7 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
     case fileExplorer = "File Explorer"
     case hiddenItems = "Hidden Items"
     case bulkOperations = "Bulk Operations"
+    case appUninstaller = "App Uninstaller"
     case activityHistory = "Activity History"
     case settings = "Settings"
 
@@ -108,6 +109,8 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
             return "eye.slash.fill"
         case .bulkOperations:
             return "slider.horizontal.3"
+        case .appUninstaller:
+            return "trash.slash.fill"
         case .activityHistory:
             return "clock.arrow.circlepath"
         case .settings:

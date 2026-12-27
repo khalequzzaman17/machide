@@ -640,6 +640,79 @@ public final class MacHideTestSuite {
         try expectTrue(mockRunner.recordedCalls[1].arguments.last?.contains("/tmp/MyFolder") == true)
     }
 
+    // 19. App Uninstaller discovery, leftover scan, reset, and safe uninstall
+    func testAppUninstallerDiscoveryLeftoversResetAndUninstall() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+
+        let appsDir = try makeFolder("Apps")
+        let fakeHome = try makeFolder("FakeHome")
+        let sysLib = try makeFolder("FakeSysLib")
+
+        // Create a synthetic .app bundle
+        let appURL = appsDir.appendingPathComponent("DemoApp.app", isDirectory: true)
+        let contentsDir = appURL.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contentsDir, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "CFBundleDisplayName": "DemoApp",
+            "CFBundleIdentifier": "com.example.demoapp",
+            "CFBundleShortVersionString": "2.1.0"
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: contentsDir.appendingPathComponent("Info.plist"))
+        _ = try makeFile("Apps/DemoApp.app/Contents/MacOS/DemoApp", contents: "binary-payload")
+
+        // Create synthetic leftovers across Library categories
+        _ = try makeFile("FakeHome/Library/Application Support/DemoApp/data.db", contents: "123456")
+        _ = try makeFile("FakeHome/Library/Caches/com.example.demoapp/cache.bin", contents: "abcdef")
+        _ = try makeFile("FakeHome/Library/Preferences/com.example.demoapp.plist", contents: "plist")
+        _ = try makeFile("FakeHome/Library/Containers/com.example.demoapp/Data/file.txt", contents: "sandbox")
+        _ = try makeFile("FakeHome/Library/Saved Application State/com.example.demoapp.savedState/window.plist", contents: "state")
+        _ = try makeFile("FakeHome/Library/Logs/DemoApp/app.log", contents: "log")
+        _ = try makeFile("FakeHome/Library/LaunchAgents/com.example.demoapp.agent.plist", contents: "agent")
+
+        let mockRunner = MockProcessRunner { _, _ in
+            ProcessOutput(exitCode: 0, stdout: "", stderr: "")
+        }
+        let uninstaller = AppUninstallerService(processRunner: mockRunner)
+
+        // Discover
+        let discovered = uninstaller.discoverInstalledApps(searchDirectories: [appsDir])
+        try expectEqual(discovered.count, 1)
+        var app = discovered[0]
+        try expectEqual(app.name, "DemoApp")
+        try expectEqual(app.bundleIdentifier, "com.example.demoapp")
+        try expectEqual(app.version, "2.1.0")
+        try expectFalse(app.isSystemApp)
+
+        // Scan leftovers
+        let associated = uninstaller.scanAssociatedItems(for: app, homeDirectory: fakeHome, systemLibrary: sysLib)
+        app.associatedItems = associated
+        let categories = Set(associated.map(\.category))
+        try expectTrue(categories.contains(.applicationBundle))
+        try expectTrue(categories.contains(.applicationSupport))
+        try expectTrue(categories.contains(.caches))
+        try expectTrue(categories.contains(.preferences))
+        try expectTrue(categories.contains(.containers))
+        try expectTrue(categories.contains(.savedState))
+        try expectTrue(categories.contains(.logs))
+        try expectTrue(categories.contains(.launchItems))
+
+        // Reset keeps .app bundle and trashes leftovers
+        let resetResult = uninstaller.resetApp(app)
+        try expectEqual(resetResult.outcome, .succeeded)
+        try expectTrue(FileManager.default.fileExists(atPath: appURL.path), "Reset must keep .app bundle")
+        try expectFalse(FileManager.default.fileExists(atPath: fakeHome.appendingPathComponent("Library/Caches/com.example.demoapp").path))
+        let launchctlCalled = mockRunner.recordedCalls.contains { $0.executablePath == "/bin/launchctl" }
+        try expectTrue(launchctlCalled, "LaunchAgent should be unloaded before trashing")
+
+        // Full uninstall trashes the .app bundle too
+        let bundleOnly = associated.filter { $0.category == .applicationBundle }
+        app.associatedItems = bundleOnly
+        let uninstallResult = uninstaller.uninstallApp(app, selectedItemIDs: Set(bundleOnly.map(\.id)), terminateIfRunning: false)
+        try expectEqual(uninstallResult.outcome, .succeeded)
+        try expectFalse(FileManager.default.fileExists(atPath: appURL.path), "Uninstall must move .app bundle to Trash")
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -660,7 +733,8 @@ public final class MacHideTestSuite {
             ("testFolderWatcherAppliesToExistingAndFutureFiles", testFolderWatcherAppliesToExistingAndFutureFiles),
             ("testExportImportProfileAndHistoryCSV", testExportImportProfileAndHistoryCSV),
             ("testHomeDirectoryAndUserRootFolderProtections", testHomeDirectoryAndUserRootFolderProtections),
-            ("testArrangeOpenFinderWindowsByName", testArrangeOpenFinderWindowsByName)
+            ("testArrangeOpenFinderWindowsByName", testArrangeOpenFinderWindowsByName),
+            ("testAppUninstallerDiscoveryLeftoversResetAndUninstall", testAppUninstallerDiscoveryLeftoversResetAndUninstall)
         ]
 
         var passed = 0
