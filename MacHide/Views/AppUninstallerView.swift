@@ -3,8 +3,17 @@ import AppKit
 import MacHideCore
 
 private final class AppUninstallerUIState: ObservableObject {
+    enum Mode: String, CaseIterable, Identifiable {
+        case installedApps = "Installed Apps"
+        case orphanedLeftovers = "Orphaned Leftovers"
+        var id: String { rawValue }
+    }
+
+    @Published var mode: Mode = .installedApps
     @Published var searchText: String = ""
     @Published var selectedAppID: String?
+    @Published var sortOrder: AppSortOrder = .name
+    @Published var filterMode: AppFilterMode = .all
 }
 
 struct AppUninstallerView: View {
@@ -13,10 +22,31 @@ struct AppUninstallerView: View {
 
     private var filteredApps: [InstalledAppInfo] {
         let query = uiState.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return viewModel.installedApps }
-        return viewModel.installedApps.filter { app in
-            app.name.lowercased().contains(query)
+        let filtered = viewModel.installedApps.filter { app in
+            let matchesSearch = query.isEmpty
+                || app.name.lowercased().contains(query)
                 || (app.bundleIdentifier?.lowercased().contains(query) ?? false)
+            guard matchesSearch else { return false }
+
+            switch uiState.filterMode {
+            case .all:
+                return true
+            case .running:
+                return app.isRunning
+            case .large:
+                return app.totalSize >= 500 * 1024 * 1024
+            case .unused:
+                return app.isUnused90Days
+            }
+        }
+
+        switch uiState.sortOrder {
+        case .name:
+            return filtered.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .size:
+            return filtered.sorted { $0.totalSize > $1.totalSize }
+        case .lastUsed:
+            return filtered.sorted { ($0.lastUsedDate ?? .distantPast) > ($1.lastUsedDate ?? .distantPast) }
         }
     }
 
@@ -26,12 +56,52 @@ struct AppUninstallerView: View {
     }
 
     var body: some View {
-        HSplitView {
-            appListPane
-                .frame(minWidth: 270, idealWidth: 310, maxWidth: 380)
+        VStack(spacing: 0) {
+            HStack {
+                Picker("Mode", selection: $uiState.mode) {
+                    ForEach(AppUninstallerUIState.Mode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .fixedSize()
 
-            appDetailPane
-                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                Spacer()
+
+                if uiState.mode == .installedApps {
+                    Picker("Filter", selection: $uiState.filterMode) {
+                        ForEach(AppFilterMode.allCases) { filter in
+                            Text(filter.rawValue).tag(filter)
+                        }
+                    }
+                    .frame(width: 150)
+
+                    Picker("Sort", selection: $uiState.sortOrder) {
+                        ForEach(AppSortOrder.allCases) { order in
+                            Text(order.rawValue).tag(order)
+                        }
+                    }
+                    .frame(width: 140)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+
+            Divider()
+
+            if uiState.mode == .installedApps {
+                HSplitView {
+                    appListPane
+                        .frame(minWidth: 270, idealWidth: 310, maxWidth: 380)
+
+                    appDetailPane
+                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                orphanedLeftoversPane
+            }
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .onAppear {
@@ -180,9 +250,16 @@ struct AppUninstallerView: View {
                             }
                         }
 
-                        Text(app.bundleIdentifier ?? "No Bundle Identifier")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Text(app.bundleIdentifier ?? "No Bundle Identifier")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                            if let lastUsed = app.lastUsedDate {
+                                Text("• Last used \(lastUsed.formatted(date: .abbreviated, time: .omitted))")
+                                    .font(.caption)
+                                    .foregroundStyle(app.isUnused90Days ? .orange : .secondary)
+                            }
+                        }
 
                         Text(app.bundleURL.path)
                             .font(.caption2)
@@ -247,7 +324,7 @@ struct AppUninstallerView: View {
                     HStack(spacing: 10) {
                         ProgressView()
                             .controlSize(.small)
-                        Text("Scanning Library, Containers, Preferences, Caches, LaunchAgents, and Receipts...")
+                        Text("Scanning Library, Containers, Preferences, Caches, LaunchAgents, and BOM Receipts...")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -332,6 +409,126 @@ struct AppUninstallerView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var orphanedLeftoversPane: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Orphaned Leftovers")
+                        .font(.title2.weight(.bold))
+                    Text("Library artifacts from previously deleted apps that are no longer in /Applications.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+
+                Button {
+                    viewModel.scanOrphanedLeftovers()
+                } label: {
+                    Label("Scan Leftovers", systemImage: "magnifyingglass")
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.isScanningOrphans)
+
+                Button("Select All") {
+                    viewModel.setAllOrphanedSelected(true)
+                }
+                .buttonStyle(.bordered)
+
+                Button("Deselect All") {
+                    viewModel.setAllOrphanedSelected(false)
+                }
+                .buttonStyle(.bordered)
+
+                let selectedSize = viewModel.orphanedLeftovers.filter(\.isSelected).reduce(0) { $0 + $1.size }
+                Button {
+                    viewModel.requestCleanOrphanedLeftovers()
+                } label: {
+                    Label(
+                        "Clean Selected (\(ByteCountFormatter.string(fromByteCount: selectedSize, countStyle: .file)))",
+                        systemImage: "trash.fill"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .disabled(selectedSize == 0 || viewModel.isPerformingOperation)
+            }
+
+            if viewModel.isScanningOrphans {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Scanning ~/Library for orphaned app data...")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.orphanedLeftovers.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.green)
+                    Text("No orphaned leftovers found")
+                        .font(.headline)
+                    Text("Click 'Scan Leftovers' to check ~/Library for data from uninstalled apps.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(viewModel.orphanedLeftovers) { item in
+                    HStack(spacing: 10) {
+                        Toggle("", isOn: Binding(
+                            get: { item.isSelected },
+                            set: { _ in viewModel.toggleOrphanedLeftover(id: item.id) }
+                        ))
+                        .labelsHidden()
+                        .toggleStyle(.checkbox)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 8) {
+                                Text(item.name)
+                                    .font(.body.weight(.medium))
+                                Text(item.category.rawValue)
+                                    .font(.caption2)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.blue.opacity(0.15), in: Capsule())
+                                    .foregroundStyle(.blue)
+                            }
+                            Text(item.url.path)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+
+                        Spacer()
+
+                        Text(ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                    .padding(.vertical, 3)
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(24)
+        .onAppear {
+            if viewModel.orphanedLeftovers.isEmpty {
+                viewModel.scanOrphanedLeftovers()
+            }
         }
     }
 }

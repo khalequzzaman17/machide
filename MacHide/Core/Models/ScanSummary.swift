@@ -10,6 +10,8 @@ public struct ScanSummary: Equatable, Sendable {
     public let visibleFoldersCount: Int
     public let dotPrefixedCount: Int
     public let bsdFlagHiddenCount: Int
+    public let bsdHiddenFilesCount: Int
+    public let bsdHiddenFoldersCount: Int
     public let symlinksCount: Int
     public let scannedAt: Date
 
@@ -22,6 +24,8 @@ public struct ScanSummary: Equatable, Sendable {
         visibleFoldersCount: Int = 0,
         dotPrefixedCount: Int = 0,
         bsdFlagHiddenCount: Int = 0,
+        bsdHiddenFilesCount: Int = 0,
+        bsdHiddenFoldersCount: Int = 0,
         symlinksCount: Int = 0,
         scannedAt: Date = Date()
     ) {
@@ -33,6 +37,8 @@ public struct ScanSummary: Equatable, Sendable {
         self.visibleFoldersCount = visibleFoldersCount
         self.dotPrefixedCount = dotPrefixedCount
         self.bsdFlagHiddenCount = bsdFlagHiddenCount
+        self.bsdHiddenFilesCount = bsdHiddenFilesCount
+        self.bsdHiddenFoldersCount = bsdHiddenFoldersCount
         self.symlinksCount = symlinksCount
         self.scannedAt = scannedAt
     }
@@ -44,6 +50,8 @@ public struct ScanSummary: Equatable, Sendable {
         var visibleFolders = 0
         var dotPrefixed = 0
         var bsdFlag = 0
+        var bsdHiddenFiles = 0
+        var bsdHiddenFolders = 0
         var symlinks = 0
 
         for item in items {
@@ -55,6 +63,13 @@ public struct ScanSummary: Equatable, Sendable {
             }
             if item.visibilityStatus.hasBSDFlag {
                 bsdFlag += 1
+                if !item.isProtectedLocation && !item.isSystemManaged {
+                    if item.itemType == .folder {
+                        bsdHiddenFolders += 1
+                    } else if item.itemType == .file {
+                        bsdHiddenFiles += 1
+                    }
+                }
             }
 
             if item.isFolder {
@@ -81,6 +96,8 @@ public struct ScanSummary: Equatable, Sendable {
             visibleFoldersCount: visibleFolders,
             dotPrefixedCount: dotPrefixed,
             bsdFlagHiddenCount: bsdFlag,
+            bsdHiddenFilesCount: bsdHiddenFiles,
+            bsdHiddenFoldersCount: bsdHiddenFolders,
             symlinksCount: symlinks,
             scannedAt: Date()
         )

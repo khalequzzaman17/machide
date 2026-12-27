@@ -713,6 +713,96 @@ public final class MacHideTestSuite {
         try expectFalse(FileManager.default.fileExists(atPath: appURL.path), "Uninstall must move .app bundle to Trash")
     }
 
+    // 20. ScanSummary BSD-flagged counts exclude dot-prefixed and protected items
+    func testScanSummaryBSDHiddenCounts() throws {
+        let items = [
+            FileItem(url: URL(fileURLWithPath: "/tmp/visible.txt"), name: "visible.txt", itemType: .file, size: 0, modificationDate: nil, visibilityStatus: .visible),
+            FileItem(url: URL(fileURLWithPath: "/tmp/.env"), name: ".env", itemType: .file, size: 0, modificationDate: nil, visibilityStatus: .hiddenByDotPrefix),
+            FileItem(url: URL(fileURLWithPath: "/tmp/secret.txt"), name: "secret.txt", itemType: .file, size: 0, modificationDate: nil, visibilityStatus: .hiddenByFlag),
+            FileItem(url: URL(fileURLWithPath: "/tmp/HiddenDir"), name: "HiddenDir", itemType: .folder, size: 0, modificationDate: nil, visibilityStatus: .hiddenByFlag),
+            FileItem(url: URL(fileURLWithPath: "/tmp/.git"), name: ".git", itemType: .folder, size: 0, modificationDate: nil, visibilityStatus: .hiddenByDotPrefix),
+            FileItem(url: URL(fileURLWithPath: "/Users/test/Desktop"), name: "Desktop", itemType: .folder, size: 0, modificationDate: nil, visibilityStatus: .hiddenByFlag, isProtectedLocation: true)
+        ]
+        let summary = ScanSummary.from(items: items, directoryURL: URL(fileURLWithPath: "/tmp"))
+        try expectEqual(summary.hiddenFilesCount, 2)
+        try expectEqual(summary.hiddenFoldersCount, 3)
+        try expectEqual(summary.bsdHiddenFilesCount, 1)
+        try expectEqual(summary.bsdHiddenFoldersCount, 1)
+    }
+
+    // 21. BOM receipt parsing & Orphaned Leftovers scanner
+    func testBOMReceiptAndOrphanedLeftoversScanner() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let fakeHome = try makeFolder("Home")
+        let cliTool = try makeFile("FakeCLI/mytool", contents: "cli")
+        let appURL = try makeFolder("Apps/InstalledApp.app")
+
+        // Installed app data (must NOT be flagged as orphaned)
+        _ = try makeFile("Home/Library/Application Support/com.example.installed/data.db", contents: "keep")
+        // Apple item (must NOT be flagged as orphaned)
+        _ = try makeFile("Home/Library/Preferences/com.apple.finder.plist", contents: "apple")
+        // Orphaned app data (MUST be flagged)
+        _ = try makeFile("Home/Library/Application Support/com.vendor.deletedapp/cache.db", contents: "orphan")
+        _ = try makeFile("Home/Library/Saved Application State/io.old.removedapp.savedState/data.plist", contents: "orphan2")
+
+        let mockRunner = MockProcessRunner { exe, _ in
+            if exe == "/usr/bin/lsbom" {
+                return ProcessOutput(exitCode: 0, stdout: ".\n./usr\n./usr/local/bin\n.\(cliTool.path)\n", stderr: "")
+            }
+            return ProcessOutput(exitCode: 0, stdout: "", stderr: "")
+        }
+        let service = AppUninstallerService(processRunner: mockRunner)
+
+        let bomPaths = service.scanBOMReceiptPaths(at: tempRoot.appendingPathComponent("demo.bom"), appBundleURL: appURL)
+        try expectEqual(bomPaths.count, 1)
+        try expectEqual(bomPaths.first?.standardizedFileURL.path, cliTool.standardizedFileURL.path)
+
+        let installed = [
+            InstalledAppInfo(
+                name: "InstalledApp",
+                bundleIdentifier: "com.example.installed",
+                version: "1.0",
+                bundleURL: appURL,
+                bundleSize: 100,
+                isSystemApp: false,
+                isRunning: false
+            )
+        ]
+        let orphans = service.scanOrphanedLeftovers(installedApps: installed, homeDirectory: fakeHome)
+        try expectEqual(orphans.count, 2)
+        let orphanIDs = Set(orphans.map(\.inferredBundleID))
+        try expectTrue(orphanIDs.contains("com.vendor.deletedapp"))
+        try expectTrue(orphanIDs.contains("io.old.removedapp"))
+    }
+
+    // 22. BackgroundAgentsService discovery & plist parsing
+    func testBackgroundAgentsDiscovery() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let agentsDir = try makeFolder("LaunchAgents")
+        let plistURL = agentsDir.appendingPathComponent("com.example.helper.plist")
+        let plist: [String: Any] = [
+            "Label": "com.example.helper",
+            "ProgramArguments": ["/usr/local/bin/helper", "--daemon"],
+            "RunAtLoad": true
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: plistURL)
+
+        let mockRunner = MockProcessRunner { exe, args in
+            if exe == "/bin/launchctl" && args == ["list"] {
+                return ProcessOutput(exitCode: 0, stdout: "PID\tStatus\tLabel\n123\t0\tcom.example.helper\n", stderr: "")
+            }
+            return ProcessOutput(exitCode: 0, stdout: "", stderr: "")
+        }
+        let service = BackgroundAgentsService(processRunner: mockRunner)
+        let agents = service.discoverAgents(locations: [(agentsDir, .userAgent)])
+        try expectEqual(agents.count, 1)
+        try expectEqual(agents[0].label, "com.example.helper")
+        try expectEqual(agents[0].programPath, "/usr/local/bin/helper")
+        try expectTrue(agents[0].runAtLoad)
+        try expectTrue(agents[0].isLoaded)
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -734,7 +824,10 @@ public final class MacHideTestSuite {
             ("testExportImportProfileAndHistoryCSV", testExportImportProfileAndHistoryCSV),
             ("testHomeDirectoryAndUserRootFolderProtections", testHomeDirectoryAndUserRootFolderProtections),
             ("testArrangeOpenFinderWindowsByName", testArrangeOpenFinderWindowsByName),
-            ("testAppUninstallerDiscoveryLeftoversResetAndUninstall", testAppUninstallerDiscoveryLeftoversResetAndUninstall)
+            ("testAppUninstallerDiscoveryLeftoversResetAndUninstall", testAppUninstallerDiscoveryLeftoversResetAndUninstall),
+            ("testScanSummaryBSDHiddenCounts", testScanSummaryBSDHiddenCounts),
+            ("testBOMReceiptAndOrphanedLeftoversScanner", testBOMReceiptAndOrphanedLeftoversScanner),
+            ("testBackgroundAgentsDiscovery", testBackgroundAgentsDiscovery)
         ]
 
         var passed = 0

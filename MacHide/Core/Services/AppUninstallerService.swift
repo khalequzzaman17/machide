@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import CoreServices
 
 /// Discovers installed macOS applications, scans their associated leftovers across Library
 /// locations (inspired by CleanMyMac's UninstallerScanning architecture), terminates running
@@ -83,6 +84,7 @@ public final class AppUninstallerService: @unchecked Sendable {
 
         let running = isAppRunning(bundleIdentifier: bundleID, bundleURL: bundleURL)
         let size = directorySize(at: bundleURL)
+        let lastUsed = readLastUsedDate(for: bundleURL)
 
         let bundleItem = AppAssociatedItem(
             url: bundleURL,
@@ -99,11 +101,22 @@ public final class AppUninstallerService: @unchecked Sendable {
             version: version,
             bundleURL: bundleURL,
             bundleSize: size,
+            lastUsedDate: lastUsed,
             isSystemApp: isSystem,
             isRunning: running,
             associatedItems: [bundleItem],
             hasScannedLeftovers: false
         )
+    }
+
+    /// Reads Spotlight `kMDItemLastUsedDate` (with `contentModificationDate` fallback).
+    public func readLastUsedDate(for bundleURL: URL) -> Date? {
+        if let mdItem = MDItemCreateWithURL(kCFAllocatorDefault, bundleURL as CFURL),
+           let attr = MDItemCopyAttribute(mdItem, kMDItemLastUsedDate) as? Date {
+            return attr
+        }
+        let values = try? bundleURL.resourceValues(forKeys: [.contentModificationDateKey])
+        return values?.contentModificationDate
     }
 
     /// Scans all macOS leftover locations for artifacts belonging to `app`.
@@ -231,9 +244,16 @@ public final class AppUninstallerService: @unchecked Sendable {
         scanDirectory(userLib.appendingPathComponent("Application Scripts"), category: .scriptsAndCookies, allowNameMatch: false)
         scanDirectory(userLib.appendingPathComponent("Cookies"), category: .scriptsAndCookies, allowNameMatch: false, prefixMatchOnly: true)
 
-        // 9. Installer Receipts (/var/db/receipts)
+        // 9. Installer Receipts (/var/db/receipts) & BOM payload paths
         let receiptsDir = sysLib.deletingLastPathComponent().appendingPathComponent("var/db/receipts")
         scanDirectory(receiptsDir, category: .receipts, allowNameMatch: false, prefixMatchOnly: true, requiresAdmin: true, defaultSelected: false)
+
+        let bomItems = items.filter { $0.category == .receipts && $0.url.pathExtension.lowercased() == "bom" }
+        for bomItem in bomItems {
+            for payloadURL in scanBOMReceiptPaths(at: bomItem.url, appBundleURL: app.bundleURL) {
+                appendIfNew(payloadURL, category: .receipts, requiresAdmin: true, defaultSelected: false)
+            }
+        }
 
         return items.sorted { lhs, rhs in
             if lhs.category == .applicationBundle && rhs.category != .applicationBundle { return true }
@@ -286,12 +306,150 @@ public final class AppUninstallerService: @unchecked Sendable {
         return true
     }
 
+    /// Parses a `.bom` receipt using `/usr/bin/lsbom` and returns safe app-specific installed files
+    /// outside the `.app` bundle itself (e.g., CLI tools or helper binaries).
+    public func scanBOMReceiptPaths(at bomURL: URL, appBundleURL: URL) -> [URL] {
+        guard let output = try? processRunner.run(
+            executablePath: "/usr/bin/lsbom",
+            arguments: ["-f", "-s", bomURL.path]
+        ), output.succeeded else {
+            return []
+        }
+
+        let fm = FileManager.default
+        let appBundlePath = appBundleURL.standardizedFileURL.path
+        let protectedRoots: Set<String> = [
+            "/", "/Applications", "/Library", "/System", "/usr", "/usr/local",
+            "/usr/local/bin", "/usr/local/lib", "/usr/local/share", "/opt"
+        ]
+
+        var results: [URL] = []
+        for rawLine in output.stdout.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "." else { continue }
+            let cleanRelative = trimmed.hasPrefix("./") ? String(trimmed.dropFirst(1)) : (trimmed.hasPrefix("/") ? trimmed : "/\(trimmed)")
+            let url = URL(fileURLWithPath: cleanRelative).standardizedFileURL
+            let path = url.path
+
+            if protectedRoots.contains(path) || path.hasPrefix("/System/") { continue }
+            if path == appBundlePath || path.hasPrefix(appBundlePath + "/") { continue }
+            if fm.fileExists(atPath: path) {
+                results.append(url)
+            }
+        }
+        return results
+    }
+
+    /// Scans user Library directories for orphaned leftovers belonging to apps that are no longer installed.
+    public func scanOrphanedLeftovers(
+        installedApps: [InstalledAppInfo],
+        homeDirectory: URL? = nil
+    ) -> [OrphanedLeftoverItem] {
+        let fm = FileManager.default
+        let home = homeDirectory ?? fm.homeDirectoryForCurrentUser
+        let userLib = home.appendingPathComponent("Library", isDirectory: true)
+
+        let installedBundleIDs = Set(
+            installedApps.compactMap { $0.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        let installedNames = Set(
+            installedApps.flatMap { [$0.name.lowercased(), $0.bundleURL.deletingPathExtension().lastPathComponent.lowercased()] }
+        )
+
+        let candidateDirs: [(URL, AppLeftoverCategory)] = [
+            (userLib.appendingPathComponent("Application Support"), .applicationSupport),
+            (userLib.appendingPathComponent("Caches"), .caches),
+            (userLib.appendingPathComponent("Containers"), .containers),
+            (userLib.appendingPathComponent("Preferences"), .preferences),
+            (userLib.appendingPathComponent("Saved Application State"), .savedState),
+            (userLib.appendingPathComponent("Logs"), .logs)
+        ]
+
+        let reverseDNSPrefixes = ["com.", "org.", "io.", "net.", "app.", "dev.", "ai.", "co."]
+        var orphaned: [OrphanedLeftoverItem] = []
+        var seenPaths = Set<String>()
+
+        for (dir, category) in candidateDirs {
+            guard let contents = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+                continue
+            }
+
+            for child in contents {
+                let path = child.standardizedFileURL.path
+                guard !seenPaths.contains(path) else { continue }
+
+                var candidateID = child.lastPathComponent
+                if candidateID.hasSuffix(".savedState") {
+                    candidateID = String(candidateID.dropLast(".savedState".count))
+                } else if candidateID.hasSuffix(".plist") {
+                    candidateID = String(candidateID.dropLast(".plist".count))
+                }
+                let lowerID = candidateID.lowercased()
+
+                // Only inspect reverse-DNS identifiers so we never flag generic folders like "Adobe" or "Google"
+                guard reverseDNSPrefixes.contains(where: { lowerID.hasPrefix($0) }),
+                      lowerID.filter({ $0 == "." }).count >= 2 else {
+                    continue
+                }
+                if lowerID.hasPrefix("com.apple.") || lowerID.hasPrefix("group.com.apple.") {
+                    continue
+                }
+
+                let matchesInstalled = installedBundleIDs.contains { id in
+                    lowerID == id || lowerID.hasPrefix(id + ".") || id.hasPrefix(lowerID + ".")
+                } || installedNames.contains { name in
+                    name.count >= 4 && lowerID.contains("." + name)
+                }
+
+                guard !matchesInstalled else { continue }
+
+                seenPaths.insert(path)
+                let size = directorySize(at: child)
+                orphaned.append(OrphanedLeftoverItem(
+                    url: child,
+                    inferredBundleID: candidateID,
+                    category: category,
+                    size: size
+                ))
+            }
+        }
+
+        return orphaned.sorted { $0.size > $1.size }
+    }
+
+    /// Moves selected orphaned leftovers to the Trash.
+    public func cleanOrphanedLeftovers(_ items: [OrphanedLeftoverItem]) -> AppUninstallResult {
+        var trashed: [String] = []
+        var failures: [(path: String, reason: String)] = []
+        var bytesFreed: Int64 = 0
+
+        for item in items {
+            do {
+                try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
+                trashed.append(item.url.path)
+                bytesFreed += item.size
+            } catch {
+                failures.append((path: item.url.path, reason: error.localizedDescription))
+            }
+        }
+
+        return AppUninstallResult(
+            appName: "Orphaned Leftovers",
+            trashedPaths: trashed,
+            failures: failures,
+            bytesFreed: bytesFreed,
+            terminatedRunningApp: false
+        )
+    }
+
     /// Moves selected items (including `.app` bundle if selected) to the Trash.
-    /// Unloads user LaunchAgents before trashing them.
+    /// Unloads LaunchAgents before trashing them, and optionally elevates via macOS admin prompt
+    /// for system-wide `/Library` items.
     public func uninstallApp(
         _ app: InstalledAppInfo,
         selectedItemIDs: Set<UUID>,
-        terminateIfRunning: Bool = true
+        terminateIfRunning: Bool = true,
+        allowAdminElevation: Bool = true
     ) -> AppUninstallResult {
         guard !app.isSystemApp else {
             return AppUninstallResult(
@@ -309,8 +467,14 @@ public final class AppUninstallerService: @unchecked Sendable {
         var trashedPaths: [String] = []
         var failures: [(path: String, reason: String)] = []
         var bytesFreed: Int64 = 0
+        var elevatedTargets: [AppAssociatedItem] = []
 
         for item in targets {
+            if item.requiresElevatedPermissions {
+                elevatedTargets.append(item)
+                continue
+            }
+
             if item.category == .launchItems && item.url.pathExtension == "plist" {
                 _ = try? processRunner.run(
                     executablePath: "/bin/launchctl",
@@ -323,7 +487,24 @@ public final class AppUninstallerService: @unchecked Sendable {
                 trashedPaths.append(item.url.path)
                 bytesFreed += item.size
             } catch {
-                failures.append((path: item.url.path, reason: error.localizedDescription))
+                if allowAdminElevation {
+                    elevatedTargets.append(item)
+                } else {
+                    failures.append((path: item.url.path, reason: error.localizedDescription))
+                }
+            }
+        }
+
+        if !elevatedTargets.isEmpty {
+            if allowAdminElevation {
+                let adminResult = trashItemsWithAdminPrivileges(elevatedTargets)
+                trashedPaths.append(contentsOf: adminResult.trashedPaths)
+                failures.append(contentsOf: adminResult.failures)
+                bytesFreed += adminResult.bytesFreed
+            } else {
+                for item in elevatedTargets {
+                    failures.append((path: item.url.path, reason: "Administrator privileges required."))
+                }
             }
         }
 
@@ -334,6 +515,47 @@ public final class AppUninstallerService: @unchecked Sendable {
             bytesFreed: bytesFreed,
             terminatedRunningApp: didTerminate
         )
+    }
+
+    private func trashItemsWithAdminPrivileges(_ items: [AppAssociatedItem]) -> (trashedPaths: [String], failures: [(path: String, reason: String)], bytesFreed: Int64) {
+        let userTrashPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash").path
+        var commands: [String] = []
+
+        for item in items {
+            let escaped = shellSingleQuote(item.url.path)
+            if item.category == .launchItems && item.url.pathExtension == "plist" {
+                commands.append("/bin/launchctl unload \(escaped) 2>/dev/null || true")
+            }
+            let destName = "\(UUID().uuidString.prefix(8))-\(item.url.lastPathComponent)"
+            let destEscaped = shellSingleQuote("\(userTrashPath)/\(destName)")
+            commands.append("/bin/mv \(escaped) \(destEscaped)")
+        }
+
+        let shellCmd = commands.joined(separator: " && ")
+        let appleScriptEscaped = shellCmd
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let script = "do shell script \"\(appleScriptEscaped)\" with administrator privileges"
+
+        do {
+            let output = try processRunner.run(executablePath: "/usr/bin/osascript", arguments: ["-e", script])
+            if output.succeeded {
+                return (
+                    trashedPaths: items.map(\.url.path),
+                    failures: [],
+                    bytesFreed: items.reduce(0) { $0 + $1.size }
+                )
+            } else {
+                let err = output.stderr.isEmpty ? "Administrator authorization failed or was cancelled." : output.stderr
+                return ([], items.map { ($0.url.path, err) }, 0)
+            }
+        } catch {
+            return ([], items.map { ($0.url.path, error.localizedDescription) }, 0)
+        }
+    }
+
+    private func shellSingleQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// Resets an app by trashing its caches, preferences, containers, and logs while keeping the `.app` bundle.

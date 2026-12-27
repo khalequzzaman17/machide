@@ -37,8 +37,12 @@ public final class AppViewModel: ObservableObject {
     @Published public var activityHistory: [ActivityRecord] = []
     @Published public var folderRules: [FolderVisibilityRule] = []
     @Published public var installedApps: [InstalledAppInfo] = []
+    @Published public var orphanedLeftovers: [OrphanedLeftoverItem] = []
+    @Published public var backgroundAgents: [BackgroundAgentItem] = []
     @Published public var isScanning: Bool = false
     @Published public var isScanningApps: Bool = false
+    @Published public var isScanningOrphans: Bool = false
+    @Published public var isScanningAgents: Bool = false
     @Published public var isPerformingOperation: Bool = false
     @Published public var operationProgressText: String?
     @Published public var statusBannerMessage: String?
@@ -56,6 +60,7 @@ public final class AppViewModel: ObservableObject {
     public let hotkeyService: GlobalHotkeyService
     public let exportImportService: ExportImportService
     public let uninstallerService: AppUninstallerService
+    public let backgroundAgentsService: BackgroundAgentsService
 
     public init(
         finderService: FinderVisibilityService = FinderVisibilityService(),
@@ -68,7 +73,8 @@ public final class AppViewModel: ObservableObject {
         folderWatcherService: FolderWatcherService = FolderWatcherService(),
         hotkeyService: GlobalHotkeyService = GlobalHotkeyService(),
         exportImportService: ExportImportService = ExportImportService(),
-        uninstallerService: AppUninstallerService = AppUninstallerService()
+        uninstallerService: AppUninstallerService = AppUninstallerService(),
+        backgroundAgentsService: BackgroundAgentsService = BackgroundAgentsService()
     ) {
         self.finderService = finderService
         self.itemService = itemService
@@ -81,6 +87,7 @@ public final class AppViewModel: ObservableObject {
         self.hotkeyService = hotkeyService
         self.exportImportService = exportImportService
         self.uninstallerService = uninstallerService
+        self.backgroundAgentsService = backgroundAgentsService
 
         var loadedSettings = settingsStore.load()
         var initialURL = URL(fileURLWithPath: loadedSettings.defaultScanDirectoryPath)
@@ -783,9 +790,12 @@ public final class AppViewModel: ObservableObject {
         }
         let sizeText = ByteCountFormatter.string(fromByteCount: app.selectedRemovalSize, countStyle: .file)
         let runningNote = app.isRunning ? " '\(app.name)' is currently running and will be quit first." : ""
+        let adminNote = selected.contains(where: \.requiresElevatedPermissions)
+            ? " Administrator authorization will be requested for system-level files."
+            : ""
         pendingConfirmation = PendingOperationConfirmation(
             title: "Uninstall \(app.name)?",
-            message: "This will move \(selected.count) selected item(s) (\(sizeText)) to the Trash.\(runningNote) You can still recover items from the Trash if needed.",
+            message: "This will move \(selected.count) selected item(s) (\(sizeText)) to the Trash.\(runningNote)\(adminNote) You can still recover items from the Trash if needed.",
             confirmButtonTitle: app.isRunning ? "Quit & Move to Trash" : "Move to Trash",
             isDestructiveStyle: true,
             onConfirm: { [weak self] in
@@ -856,6 +866,197 @@ public final class AppViewModel: ObservableObject {
             }
 
             self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    // MARK: - Orphaned Leftovers
+
+    public func scanOrphanedLeftovers() {
+        guard !isScanningOrphans else { return }
+        isScanningOrphans = true
+        let service = uninstallerService
+        let currentApps = installedApps
+
+        Task { [weak self] in
+            let results = await Task.detached(priority: .userInitiated) {
+                let apps = currentApps.isEmpty ? service.discoverInstalledApps() : currentApps
+                return (apps, service.scanOrphanedLeftovers(installedApps: apps))
+            }.value
+
+            guard let self else { return }
+            if self.installedApps.isEmpty {
+                self.installedApps = results.0
+            }
+            self.orphanedLeftovers = results.1
+            self.isScanningOrphans = false
+        }
+    }
+
+    public func toggleOrphanedLeftover(id: UUID) {
+        guard let idx = orphanedLeftovers.firstIndex(where: { $0.id == id }) else { return }
+        orphanedLeftovers[idx].isSelected.toggle()
+    }
+
+    public func setAllOrphanedSelected(_ selected: Bool) {
+        for idx in orphanedLeftovers.indices {
+            orphanedLeftovers[idx].isSelected = selected
+        }
+    }
+
+    public func requestCleanOrphanedLeftovers() {
+        let selected = orphanedLeftovers.filter(\.isSelected)
+        guard !selected.isEmpty else {
+            showBanner("Select at least one orphaned leftover to clean.", isError: true)
+            return
+        }
+        let bytes = selected.reduce(0) { $0 + $1.size }
+        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Clean \(selected.count) Orphaned Leftover(s)?",
+            message: "This will move \(selected.count) leftover item(s) (\(sizeText)) from uninstalled apps to the Trash.",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performCleanOrphanedLeftovers(selected)
+            }
+        )
+    }
+
+    private func performCleanOrphanedLeftovers(_ items: [OrphanedLeftoverItem]) {
+        let service = uninstallerService
+        isPerformingOperation = true
+        operationProgressText = "Cleaning \(items.count) orphaned leftover(s)..."
+
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.cleanOrphanedLeftovers(items)
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            let summary = result.failures.isEmpty
+                ? "Cleaned \(result.trashedPaths.count) orphaned leftover(s) (\(sizeText) freed)"
+                : "Cleaned \(result.trashedPaths.count) leftover(s), \(result.failures.count) failed"
+
+            self.recordActivity(ActivityRecord(
+                operationType: .cleanOrphanedLeftovers,
+                summary: summary,
+                targetPaths: result.trashedPaths,
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+
+            let trashedSet = Set(result.trashedPaths)
+            self.orphanedLeftovers.removeAll { trashedSet.contains($0.url.path) }
+            self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    // MARK: - Background Agents
+
+    public func scanBackgroundAgents() {
+        guard !isScanningAgents else { return }
+        isScanningAgents = true
+        let service = backgroundAgentsService
+
+        Task { [weak self] in
+            let agents = await Task.detached(priority: .userInitiated) {
+                service.discoverAgents()
+            }.value
+            guard let self else { return }
+            self.backgroundAgents = agents
+            self.isScanningAgents = false
+        }
+    }
+
+    public func toggleBackgroundAgent(_ agent: BackgroundAgentItem) {
+        let targetState = !agent.isLoaded
+        let service = backgroundAgentsService
+        isPerformingOperation = true
+        operationProgressText = "\(targetState ? "Enabling" : "Disabling") \(agent.label)..."
+
+        Task { [weak self] in
+            let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try service.setAgentEnabled(agent, enabled: targetState) }
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            switch result {
+            case .success:
+                self.recordActivity(ActivityRecord(
+                    operationType: .toggleBackgroundAgent,
+                    summary: "\(targetState ? "Enabled" : "Disabled") background agent '\(agent.label)'",
+                    targetPaths: [agent.plistURL.path],
+                    outcome: .succeeded
+                ))
+                self.scanBackgroundAgents()
+                self.showBanner("\(targetState ? "Enabled" : "Disabled") '\(agent.label)'.", isError: false)
+            case .failure(let error):
+                self.recordActivity(ActivityRecord(
+                    operationType: .toggleBackgroundAgent,
+                    summary: "Failed to toggle '\(agent.label)'",
+                    targetPaths: [agent.plistURL.path],
+                    outcome: .failed,
+                    errorDetails: [error.localizedDescription]
+                ))
+                self.showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    public func requestRemoveBackgroundAgent(_ agent: BackgroundAgentItem) {
+        let adminNote = agent.scope.requiresAdmin ? " Administrator authorization will be requested." : ""
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Remove \(agent.label)?",
+            message: "This will unload and move '\(agent.plistURL.lastPathComponent)' to the Trash.\(adminNote)",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performRemoveBackgroundAgent(agent)
+            }
+        )
+    }
+
+    private func performRemoveBackgroundAgent(_ agent: BackgroundAgentItem) {
+        let service = backgroundAgentsService
+        isPerformingOperation = true
+        operationProgressText = "Removing \(agent.label)..."
+
+        Task { [weak self] in
+            let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try service.removeAgent(agent) }
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            switch result {
+            case .success:
+                self.recordActivity(ActivityRecord(
+                    operationType: .removeBackgroundAgent,
+                    summary: "Removed background agent '\(agent.label)'",
+                    targetPaths: [agent.plistURL.path],
+                    outcome: .succeeded
+                ))
+                self.backgroundAgents.removeAll { $0.id == agent.id }
+                self.showBanner("Removed '\(agent.label)' to Trash.", isError: false)
+            case .failure(let error):
+                self.recordActivity(ActivityRecord(
+                    operationType: .removeBackgroundAgent,
+                    summary: "Failed to remove '\(agent.label)'",
+                    targetPaths: [agent.plistURL.path],
+                    outcome: .failed,
+                    errorDetails: [error.localizedDescription]
+                ))
+                self.showBanner(error.localizedDescription, isError: true)
+            }
         }
     }
 }

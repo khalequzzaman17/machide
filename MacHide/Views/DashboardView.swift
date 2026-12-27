@@ -198,9 +198,9 @@ struct DashboardView: View {
             .font(.subheadline)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                let hiddenFiles = viewModel.scanSummary.hiddenFilesCount
+                let hiddenFiles = viewModel.scanSummary.bsdHiddenFilesCount
                 let visibleFiles = viewModel.scanSummary.visibleFilesCount
-                let hiddenFolders = viewModel.scanSummary.hiddenFoldersCount
+                let hiddenFolders = viewModel.scanSummary.bsdHiddenFoldersCount
                 let visibleFolders = viewModel.scanSummary.visibleFoldersCount
 
                 Button {

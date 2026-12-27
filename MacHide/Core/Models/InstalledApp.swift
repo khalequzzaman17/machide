@@ -78,10 +78,16 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
     public let version: String
     public let bundleURL: URL
     public let bundleSize: Int64
+    public let lastUsedDate: Date?
     public let isSystemApp: Bool
     public var isRunning: Bool
     public var associatedItems: [AppAssociatedItem]
     public var hasScannedLeftovers: Bool
+
+    public var isUnused90Days: Bool {
+        guard let lastUsedDate else { return false }
+        return Date().timeIntervalSince(lastUsedDate) > (90 * 24 * 60 * 60)
+    }
 
     public var totalLeftoversSize: Int64 {
         associatedItems
@@ -109,6 +115,7 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         version: String,
         bundleURL: URL,
         bundleSize: Int64,
+        lastUsedDate: Date? = nil,
         isSystemApp: Bool,
         isRunning: Bool,
         associatedItems: [AppAssociatedItem] = [],
@@ -120,10 +127,59 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         self.version = version
         self.bundleURL = bundleURL
         self.bundleSize = bundleSize
+        self.lastUsedDate = lastUsedDate
         self.isSystemApp = isSystemApp
         self.isRunning = isRunning
         self.associatedItems = associatedItems
         self.hasScannedLeftovers = hasScannedLeftovers
+    }
+}
+
+/// Sort order for installed applications in App Uninstaller.
+public enum AppSortOrder: String, CaseIterable, Identifiable, Sendable {
+    case name = "Name"
+    case size = "Largest Size"
+    case lastUsed = "Last Used"
+
+    public var id: String { rawValue }
+}
+
+/// Filter mode for installed applications in App Uninstaller.
+public enum AppFilterMode: String, CaseIterable, Identifiable, Sendable {
+    case all = "All Apps"
+    case running = "Running"
+    case large = "Large (500 MB+)"
+    case unused = "Unused (90d+)"
+
+    public var id: String { rawValue }
+}
+
+/// Orphaned leftover file/folder belonging to an app that is no longer installed.
+public struct OrphanedLeftoverItem: Identifiable, Hashable, Sendable {
+    public let id: UUID
+    public let url: URL
+    public let name: String
+    public let inferredBundleID: String
+    public let category: AppLeftoverCategory
+    public let size: Int64
+    public var isSelected: Bool
+
+    public init(
+        id: UUID = UUID(),
+        url: URL,
+        name: String? = nil,
+        inferredBundleID: String,
+        category: AppLeftoverCategory,
+        size: Int64,
+        isSelected: Bool = true
+    ) {
+        self.id = id
+        self.url = url
+        self.name = name ?? url.lastPathComponent
+        self.inferredBundleID = inferredBundleID
+        self.category = category
+        self.size = size
+        self.isSelected = isSelected
     }
 }
 

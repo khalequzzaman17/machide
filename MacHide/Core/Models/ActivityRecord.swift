@@ -12,6 +12,9 @@ public struct ActivityRecord: Identifiable, Codable, Equatable, Sendable {
         case globalFinderHide = "Finder: Hide All Hidden"
         case uninstallApp = "Uninstall App"
         case resetApp = "Reset App"
+        case cleanOrphanedLeftovers = "Clean Orphaned Leftovers"
+        case toggleBackgroundAgent = "Toggle Background Agent"
+        case removeBackgroundAgent = "Remove Background Agent"
         case undo = "Undo Operation"
     }
 
