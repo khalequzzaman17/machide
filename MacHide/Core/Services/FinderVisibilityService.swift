@@ -29,6 +29,7 @@ public final class FinderVisibilityService: @unchecked Sendable {
     private let processRunner: ProcessRunning
     private let defaultsExecutable = "/usr/bin/defaults"
     private let killallExecutable = "/usr/bin/killall"
+    private let osascriptExecutable = "/usr/bin/osascript"
 
     public init(
         domain: String = FinderVisibilityService.defaultDomain,
@@ -121,6 +122,52 @@ public final class FinderVisibilityService: @unchecked Sendable {
                 )
             }
         }
+    }
+
+    /// Sets Finder Icon View arrangement to "Keep Arranged By Name" on all open Finder windows
+    /// so hiding/unhiding items never leaves scattered empty gaps.
+    public func arrangeOpenFinderWindowsByName() {
+        let script = """
+        tell application "Finder"
+            if not running then return
+            set winCount to count of Finder windows
+            repeat with i from 1 to winCount
+                try
+                    set w to Finder window i
+                    if current view of w is icon view then
+                        set arrangement of icon view options of w to arranged by name
+                    end if
+                end try
+            end repeat
+        end tell
+        """
+        _ = try? processRunner.run(
+            executablePath: osascriptExecutable,
+            arguments: ["-e", script]
+        )
+    }
+
+    /// Sets Finder Icon View arrangement to "Keep Arranged By Name" for a specific folder if open in Finder.
+    public func arrangeFinderFolderByName(at url: URL) {
+        let escapedPath = url.standardizedFileURL.path
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let script = """
+        tell application "Finder"
+            if not running then return
+            set targetFolder to POSIX file "\(escapedPath)" as alias
+            try
+                set cw to container window of targetFolder
+                if current view of cw is icon view then
+                    set arrangement of icon view options of cw to arranged by name
+                end if
+            end try
+        end tell
+        """
+        _ = try? processRunner.run(
+            executablePath: osascriptExecutable,
+            arguments: ["-e", script]
+        )
     }
 
     internal static func parseDefaultsBool(_ raw: String) -> Bool {

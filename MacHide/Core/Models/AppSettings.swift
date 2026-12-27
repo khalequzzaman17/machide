@@ -8,6 +8,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var followSymbolicLinksRecursively: Bool
     public var protectedDirectories: [String]
     public var autoRefreshFinderOnGlobalChange: Bool
+    public var autoArrangeFinderIconsByName: Bool
     public var launchAtLogin: Bool
     public var enableGlobalHotkey: Bool
     public var maxHistoryEntries: Int
@@ -39,6 +40,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
             followSymbolicLinksRecursively: false,
             protectedDirectories: defaultProtectedDirectories,
             autoRefreshFinderOnGlobalChange: true,
+            autoArrangeFinderIconsByName: true,
             launchAtLogin: false,
             enableGlobalHotkey: true,
             maxHistoryEntries: 500
@@ -52,6 +54,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         followSymbolicLinksRecursively: Bool,
         protectedDirectories: [String],
         autoRefreshFinderOnGlobalChange: Bool,
+        autoArrangeFinderIconsByName: Bool = true,
         launchAtLogin: Bool,
         enableGlobalHotkey: Bool = true,
         maxHistoryEntries: Int
@@ -62,6 +65,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.followSymbolicLinksRecursively = followSymbolicLinksRecursively
         self.protectedDirectories = protectedDirectories
         self.autoRefreshFinderOnGlobalChange = autoRefreshFinderOnGlobalChange
+        self.autoArrangeFinderIconsByName = autoArrangeFinderIconsByName
         self.launchAtLogin = launchAtLogin
         self.enableGlobalHotkey = enableGlobalHotkey
         self.maxHistoryEntries = maxHistoryEntries
@@ -76,6 +80,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         followSymbolicLinksRecursively = try container.decodeIfPresent(Bool.self, forKey: .followSymbolicLinksRecursively) ?? defaults.followSymbolicLinksRecursively
         protectedDirectories = try container.decodeIfPresent([String].self, forKey: .protectedDirectories) ?? defaults.protectedDirectories
         autoRefreshFinderOnGlobalChange = try container.decodeIfPresent(Bool.self, forKey: .autoRefreshFinderOnGlobalChange) ?? defaults.autoRefreshFinderOnGlobalChange
+        autoArrangeFinderIconsByName = try container.decodeIfPresent(Bool.self, forKey: .autoArrangeFinderIconsByName) ?? defaults.autoArrangeFinderIconsByName
         launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
         enableGlobalHotkey = try container.decodeIfPresent(Bool.self, forKey: .enableGlobalHotkey) ?? defaults.enableGlobalHotkey
         maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? defaults.maxHistoryEntries

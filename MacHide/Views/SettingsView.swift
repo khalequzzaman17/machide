@@ -50,6 +50,11 @@ struct SettingsView: View {
                         viewModel.saveSettings()
                     }
 
+                Toggle("Auto-arrange Finder icons serially by name", isOn: $viewModel.settings.autoArrangeFinderIconsByName)
+                    .onChange(of: viewModel.settings.autoArrangeFinderIconsByName) { _ in
+                        viewModel.saveSettings()
+                    }
+
                 Toggle("Launch at Login", isOn: $viewModel.settings.launchAtLogin)
                     .onChange(of: viewModel.settings.launchAtLogin) { _ in
                         viewModel.saveSettings()

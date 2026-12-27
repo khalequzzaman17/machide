@@ -291,6 +291,13 @@ public final class AppViewModel: ObservableObject {
                     ]
                 )
                 recordActivity(record)
+                if settings.autoArrangeFinderIconsByName {
+                    let finder = finderService
+                    Task.detached(priority: .utility) {
+                        try? await Task.sleep(nanoseconds: 450_000_000)
+                        finder.arrangeOpenFinderWindowsByName()
+                    }
+                }
                 let refreshNote = result.refreshedFinder ? " Finder refreshed." : ""
                 showBanner("Global Finder visibility updated.\(refreshNote)", isError: false)
             } else {
@@ -312,10 +319,25 @@ public final class AppViewModel: ObservableObject {
     public func refreshFinderManually() {
         do {
             try finderService.refreshFinder()
+            if settings.autoArrangeFinderIconsByName {
+                let finder = finderService
+                Task.detached(priority: .utility) {
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    finder.arrangeOpenFinderWindowsByName()
+                }
+            }
             showBanner("Finder refreshed.", isError: false)
         } catch {
             showBanner(error.localizedDescription, isError: true)
         }
+    }
+
+    public func arrangeFinderIconsManually() {
+        let finder = finderService
+        Task.detached(priority: .userInitiated) {
+            finder.arrangeOpenFinderWindowsByName()
+        }
+        showBanner("Arranged open Finder icon views serially by name.", isError: false)
     }
 
     // MARK: - Dashboard File/Folder Quick Actions
@@ -513,6 +535,17 @@ public final class AppViewModel: ObservableObject {
                 )
                 self.recordActivity(record)
                 self.scanCurrentDirectory()
+
+                if self.settings.autoArrangeFinderIconsByName && !result.succeededPaths.isEmpty {
+                    let finder = self.finderService
+                    let parentDirs = Set(urls.map { $0.deletingLastPathComponent() })
+                    Task.detached(priority: .utility) {
+                        for dir in parentDirs {
+                            finder.arrangeFinderFolderByName(at: dir)
+                        }
+                        finder.arrangeOpenFinderWindowsByName()
+                    }
+                }
 
                 if result.failures.isEmpty {
                     let hasDotPrefixed = !hide && urls.contains { $0.lastPathComponent.hasPrefix(".") }

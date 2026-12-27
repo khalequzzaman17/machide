@@ -624,6 +624,22 @@ public final class MacHideTestSuite {
         )
     }
 
+    // 18. Finder icon arrangement via osascript
+    func testArrangeOpenFinderWindowsByName() throws {
+        let mockRunner = MockProcessRunner { _, _ in
+            ProcessOutput(exitCode: 0, stdout: "", stderr: "")
+        }
+        let finder = FinderVisibilityService(domain: FinderVisibilityService.defaultDomain, processRunner: mockRunner)
+        finder.arrangeOpenFinderWindowsByName()
+        finder.arrangeFinderFolderByName(at: URL(fileURLWithPath: "/tmp/MyFolder"))
+
+        try expectEqual(mockRunner.recordedCalls.count, 2)
+        try expectEqual(mockRunner.recordedCalls[0].executablePath, "/usr/bin/osascript")
+        try expectTrue(mockRunner.recordedCalls[0].arguments.last?.contains("arranged by name") == true)
+        try expectEqual(mockRunner.recordedCalls[1].executablePath, "/usr/bin/osascript")
+        try expectTrue(mockRunner.recordedCalls[1].arguments.last?.contains("/tmp/MyFolder") == true)
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -643,7 +659,8 @@ public final class MacHideTestSuite {
             ("testRestartPersistenceAndFallback", testRestartPersistenceAndFallback),
             ("testFolderWatcherAppliesToExistingAndFutureFiles", testFolderWatcherAppliesToExistingAndFutureFiles),
             ("testExportImportProfileAndHistoryCSV", testExportImportProfileAndHistoryCSV),
-            ("testHomeDirectoryAndUserRootFolderProtections", testHomeDirectoryAndUserRootFolderProtections)
+            ("testHomeDirectoryAndUserRootFolderProtections", testHomeDirectoryAndUserRootFolderProtections),
+            ("testArrangeOpenFinderWindowsByName", testArrangeOpenFinderWindowsByName)
         ]
 
         var passed = 0

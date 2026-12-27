@@ -124,6 +124,15 @@ struct DashboardView: View {
                 }
                 Spacer()
                 Button {
+                    viewModel.arrangeFinderIconsManually()
+                } label: {
+                    Label("Arrange Icons", systemImage: "square.grid.3x3")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Organize open Finder Icon View windows serially by name")
+
+                Button {
                     viewModel.refreshFinderManually()
                 } label: {
                     Label("Refresh Finder", systemImage: "arrow.triangle.2.circlepath")
