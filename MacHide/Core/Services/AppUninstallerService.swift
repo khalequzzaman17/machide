@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import CoreServices
+import MachO
 
 /// Discovers installed macOS applications, scans their associated leftovers across Library
 /// locations (inspired by CleanMyMac's UninstallerScanning architecture), terminates running
@@ -85,6 +86,7 @@ public final class AppUninstallerService: @unchecked Sendable {
         let running = isAppRunning(bundleIdentifier: bundleID, bundleURL: bundleURL)
         let size = directorySize(at: bundleURL)
         let lastUsed = readLastUsedDate(for: bundleURL)
+        let arch = detectAppArchitecture(at: bundleURL, executableName: plist?["CFBundleExecutable"] as? String)
 
         let bundleItem = AppAssociatedItem(
             url: bundleURL,
@@ -102,11 +104,59 @@ public final class AppUninstallerService: @unchecked Sendable {
             bundleURL: bundleURL,
             bundleSize: size,
             lastUsedDate: lastUsed,
+            architecture: arch,
             isSystemApp: isSystem,
             isRunning: running,
             associatedItems: [bundleItem],
             hasScannedLeftovers: false
         )
+    }
+
+    /// Reads the Mach-O header of an app's main executable to classify Apple Silicon, Universal, or Intel.
+    public func detectAppArchitecture(at bundleURL: URL, executableName: String? = nil) -> AppArchitecture {
+        let exeName = executableName ?? (NSDictionary(contentsOf: bundleURL.appendingPathComponent("Contents/Info.plist"))?["CFBundleExecutable"] as? String)
+        guard let exeName, !exeName.isEmpty else { return .unknown }
+        let exeURL = bundleURL.appendingPathComponent("Contents/MacOS/\(exeName)")
+        guard let handle = try? FileHandle(forReadingFrom: exeURL) else { return .unknown }
+        defer { try? handle.close() }
+
+        let headerData = handle.readData(ofLength: 1024)
+        guard headerData.count >= 8 else { return .unknown }
+
+        func readUInt32(_ offset: Int, bigEndian: Bool) -> UInt32 {
+            let sub = headerData.subdata(in: offset..<(offset + 4))
+            let raw = sub.withUnsafeBytes { $0.load(as: UInt32.self) }
+            return bigEndian ? UInt32(bigEndian: raw) : UInt32(littleEndian: raw)
+        }
+
+        let magicBE = readUInt32(0, bigEndian: true)
+        let magicLE = readUInt32(0, bigEndian: false)
+
+        if magicBE == FAT_MAGIC || magicBE == FAT_MAGIC_64 {
+            let nfat = Int(readUInt32(4, bigEndian: true))
+            let stride = (magicBE == FAT_MAGIC_64) ? 32 : 20
+            var hasArm64 = false
+            var hasX86_64 = false
+            for i in 0..<min(nfat, 16) {
+                let offset = 8 + (i * stride)
+                guard offset + 4 <= headerData.count else { break }
+                let cpu = Int32(bitPattern: readUInt32(offset, bigEndian: true))
+                if cpu == CPU_TYPE_ARM64 { hasArm64 = true }
+                if cpu == CPU_TYPE_X86_64 { hasX86_64 = true }
+            }
+            if hasArm64 && hasX86_64 { return .universal }
+            if hasArm64 { return .appleSilicon }
+            if hasX86_64 { return .intel }
+            return .unknown
+        }
+
+        if magicLE == MH_MAGIC_64 {
+            let cpu = Int32(bitPattern: readUInt32(4, bigEndian: false))
+            if cpu == CPU_TYPE_ARM64 { return .appleSilicon }
+            if cpu == CPU_TYPE_X86_64 { return .intel }
+        }
+
+        return .unknown
     }
 
     /// Reads Spotlight `kMDItemLastUsedDate` (with `contentModificationDate` fallback).

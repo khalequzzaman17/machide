@@ -844,6 +844,56 @@ public final class MacHideTestSuite {
         try expectTrue(plugins.contains { $0.name == "MyPane" && $0.category == .preferencePanes && $0.requiresElevatedPermissions })
     }
 
+    // 25. Mach-O architecture detection on Universal binary
+    func testMachOArchitectureDetection() throws {
+        let uninstaller = AppUninstallerService()
+        let selfApp = URL(fileURLWithPath: "/Applications/MacHide.app")
+        if FileManager.default.fileExists(atPath: selfApp.path) {
+            try expectEqual(uninstaller.detectAppArchitecture(at: selfApp), .universal)
+        }
+    }
+
+    // 26. Duplicate Files SHA-256 scanner
+    func testDuplicateFilesScanner() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let dupDir = try makeFolder("Duplicates")
+        let payload = String(repeating: "A", count: 2048)
+        _ = try makeFile("Duplicates/copy1.bin", contents: payload)
+        _ = try makeFile("Duplicates/copy2.bin", contents: payload)
+        _ = try makeFile("Duplicates/unique.bin", contents: String(repeating: "B", count: 2048))
+
+        let cleaner = JunkCleanerService()
+        let groups = cleaner.scanDuplicates(in: dupDir, minimumBytes: 1024)
+        try expectEqual(groups.count, 1)
+        try expectEqual(groups[0].files.count, 2)
+        try expectEqual(groups[0].potentialSavings, 2048)
+    }
+
+    // 27. Browser/IDE Extensions & System Health Snapshot
+    func testExtensionsAndHealthSnapshot() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let fakeHome = try makeFolder("ExtHome")
+
+        _ = try makeFile(
+            "ExtHome/Library/Application Support/Google/Chrome/Default/Extensions/abcdefg/1.2.0/manifest.json",
+            contents: "{\"name\":\"Demo Chrome Ext\",\"version\":\"1.2.0\"}"
+        )
+        _ = try makeFile(
+            "ExtHome/.vscode/extensions/demo.theme-1.0.0/package.json",
+            contents: "{\"displayName\":\"Demo VSCode Theme\",\"version\":\"1.0.0\"}"
+        )
+
+        let toolkit = SystemToolkitService()
+        let extensions = toolkit.scanExtensions(homeDirectory: fakeHome)
+        try expectEqual(extensions.count, 2)
+        try expectTrue(extensions.contains { $0.host == .chrome && $0.name == "Demo Chrome Ext" })
+        try expectTrue(extensions.contains { $0.host == .vscode && $0.name == "Demo VSCode Theme" })
+
+        let health = toolkit.captureHealthSnapshot()
+        try expectTrue(health.memoryTotalBytes > 0)
+        try expectTrue(health.diskTotalBytes > 0)
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -870,7 +920,10 @@ public final class MacHideTestSuite {
             ("testBOMReceiptAndOrphanedLeftoversScanner", testBOMReceiptAndOrphanedLeftoversScanner),
             ("testBackgroundAgentsDiscovery", testBackgroundAgentsDiscovery),
             ("testJunkCleanerAndLargeFilesScanner", testJunkCleanerAndLargeFilesScanner),
-            ("testSystemPluginsDiscovery", testSystemPluginsDiscovery)
+            ("testSystemPluginsDiscovery", testSystemPluginsDiscovery),
+            ("testMachOArchitectureDetection", testMachOArchitectureDetection),
+            ("testDuplicateFilesScanner", testDuplicateFilesScanner),
+            ("testExtensionsAndHealthSnapshot", testExtensionsAndHealthSnapshot)
         ]
 
         var passed = 0

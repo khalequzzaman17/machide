@@ -69,6 +69,8 @@ struct MainContentView: View {
                         JunkCleanerView(viewModel: viewModel)
                     case .backgroundAgents:
                         BackgroundAgentsView(viewModel: viewModel)
+                    case .maintenance:
+                        MaintenanceView(viewModel: viewModel)
                     case .activityHistory:
                         ActivityHistoryView(viewModel: viewModel)
                     case .settings:

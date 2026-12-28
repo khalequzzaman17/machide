@@ -18,6 +18,9 @@ public struct ActivityRecord: Identifiable, Codable, Equatable, Sendable {
         case cleanJunk = "Clean Junk"
         case removeLargeFiles = "Remove Large Files"
         case removePlugin = "Remove System Plugin"
+        case cleanDuplicates = "Clean Duplicate Files"
+        case removeExtension = "Remove Extension"
+        case runMaintenance = "System Maintenance"
         case undo = "Undo Operation"
     }
 

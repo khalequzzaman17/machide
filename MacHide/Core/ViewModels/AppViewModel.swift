@@ -41,15 +41,21 @@ public final class AppViewModel: ObservableObject {
     @Published public var backgroundAgents: [BackgroundAgentItem] = []
     @Published public var junkItems: [JunkItem] = []
     @Published public var largeFiles: [LargeFileItem] = []
+    @Published public var duplicateGroups: [DuplicateGroup] = []
     @Published public var systemPlugins: [SystemPluginItem] = []
+    @Published public var browserExtensions: [BrowserExtensionItem] = []
+    @Published public var healthSnapshot: SystemHealthSnapshot?
     @Published public var largeFilesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+    @Published public var duplicatesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
     @Published public var isScanning: Bool = false
     @Published public var isScanningApps: Bool = false
     @Published public var isScanningOrphans: Bool = false
     @Published public var isScanningAgents: Bool = false
     @Published public var isScanningJunk: Bool = false
     @Published public var isScanningLargeFiles: Bool = false
+    @Published public var isScanningDuplicates: Bool = false
     @Published public var isScanningPlugins: Bool = false
+    @Published public var isScanningExtensions: Bool = false
     @Published public var isPerformingOperation: Bool = false
     @Published public var operationProgressText: String?
     @Published public var statusBannerMessage: String?
@@ -69,6 +75,7 @@ public final class AppViewModel: ObservableObject {
     public let uninstallerService: AppUninstallerService
     public let backgroundAgentsService: BackgroundAgentsService
     public let junkCleanerService: JunkCleanerService
+    public let systemToolkitService: SystemToolkitService
 
     public init(
         finderService: FinderVisibilityService = FinderVisibilityService(),
@@ -83,7 +90,8 @@ public final class AppViewModel: ObservableObject {
         exportImportService: ExportImportService = ExportImportService(),
         uninstallerService: AppUninstallerService = AppUninstallerService(),
         backgroundAgentsService: BackgroundAgentsService = BackgroundAgentsService(),
-        junkCleanerService: JunkCleanerService = JunkCleanerService()
+        junkCleanerService: JunkCleanerService = JunkCleanerService(),
+        systemToolkitService: SystemToolkitService = SystemToolkitService()
     ) {
         self.finderService = finderService
         self.itemService = itemService
@@ -98,6 +106,7 @@ public final class AppViewModel: ObservableObject {
         self.uninstallerService = uninstallerService
         self.backgroundAgentsService = backgroundAgentsService
         self.junkCleanerService = junkCleanerService
+        self.systemToolkitService = systemToolkitService
 
         var loadedSettings = settingsStore.load()
         var initialURL = URL(fileURLWithPath: loadedSettings.defaultScanDirectoryPath)
@@ -122,6 +131,7 @@ public final class AppViewModel: ObservableObject {
         scanCurrentDirectory()
         startFolderWatchers()
         syncGlobalHotkey()
+        refreshHealthSnapshot()
     }
 
     public func syncGlobalHotkey() {
@@ -1293,6 +1303,186 @@ public final class AppViewModel: ObservableObject {
             let removedSet = Set(result.trashedPaths)
             self.largeFiles.removeAll { removedSet.contains($0.url.path) }
             self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    // MARK: - Duplicate Files
+
+    public func scanDuplicates() {
+        guard !isScanningDuplicates else { return }
+        isScanningDuplicates = true
+        let targetURL = duplicatesScanURL
+        let service = junkCleanerService
+        Task { [weak self] in
+            let groups = await Task.detached(priority: .userInitiated) {
+                service.scanDuplicates(in: targetURL)
+            }.value
+            guard let self else { return }
+            self.duplicateGroups = groups
+            self.isScanningDuplicates = false
+        }
+    }
+
+    public func toggleDuplicateEntry(groupID: String, entryID: UUID) {
+        guard let gIdx = duplicateGroups.firstIndex(where: { $0.id == groupID }),
+              let fIdx = duplicateGroups[gIdx].files.firstIndex(where: { $0.id == entryID }) else { return }
+        duplicateGroups[gIdx].files[fIdx].isSelected.toggle()
+    }
+
+    public func requestCleanDuplicates() {
+        let selected = duplicateGroups.flatMap(\.files).filter(\.isSelected)
+        guard !selected.isEmpty else {
+            showBanner("Select at least one duplicate file to remove.", isError: true)
+            return
+        }
+        let bytes = selected.reduce(0) { $0 + $1.size }
+        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Move \(selected.count) Duplicate File(s) to Trash?",
+            message: "This will move \(selected.count) duplicate file(s) (\(sizeText)) to the Trash while keeping your remaining copies.",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performCleanDuplicates(selected)
+            }
+        )
+    }
+
+    private func performCleanDuplicates(_ entries: [DuplicateFileEntry]) {
+        let service = junkCleanerService
+        isPerformingOperation = true
+        operationProgressText = "Removing \(entries.count) duplicate(s)..."
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.removeDuplicates(entries)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            let summary = result.failures.isEmpty
+                ? "Removed \(result.trashedPaths.count) duplicate(s) (\(sizeText) freed)"
+                : "Removed \(result.trashedPaths.count) duplicate(s), \(result.failures.count) failed"
+            self.recordActivity(ActivityRecord(
+                operationType: .cleanDuplicates,
+                summary: summary,
+                targetPaths: result.trashedPaths,
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+            let trashedSet = Set(result.trashedPaths)
+            for idx in self.duplicateGroups.indices {
+                self.duplicateGroups[idx].files.removeAll { trashedSet.contains($0.url.path) }
+            }
+            self.duplicateGroups.removeAll { $0.files.count < 2 }
+            self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    // MARK: - Extensions, Health & Maintenance
+
+    public func refreshHealthSnapshot() {
+        let service = systemToolkitService
+        Task { [weak self] in
+            let snap = await Task.detached(priority: .utility) {
+                service.captureHealthSnapshot()
+            }.value
+            self?.healthSnapshot = snap
+        }
+    }
+
+    public func quitRunningAppProcess(pid: Int32, name: String) {
+        if systemToolkitService.quitRunningApp(pid: pid) {
+            showBanner("Quit '\(name)'.", isError: false)
+            refreshHealthSnapshot()
+        } else {
+            showBanner("Could not quit '\(name)'.", isError: true)
+        }
+    }
+
+    public func scanExtensions() {
+        guard !isScanningExtensions else { return }
+        isScanningExtensions = true
+        let service = systemToolkitService
+        Task { [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                service.scanExtensions()
+            }.value
+            guard let self else { return }
+            self.browserExtensions = items
+            self.isScanningExtensions = false
+        }
+    }
+
+    public func requestRemoveExtension(_ item: BrowserExtensionItem) {
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Remove \(item.name)?",
+            message: "This will move the \(item.host.rawValue) extension '\(item.name)' to the Trash.",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performRemoveExtension(item)
+            }
+        )
+    }
+
+    private func performRemoveExtension(_ item: BrowserExtensionItem) {
+        let service = systemToolkitService
+        isPerformingOperation = true
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.removeExtension(item)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            let summary = result.failures.isEmpty
+                ? "Removed \(item.host.rawValue) extension '\(item.name)'"
+                : "Failed to remove '\(item.name)'"
+            self.recordActivity(ActivityRecord(
+                operationType: .removeExtension,
+                summary: summary,
+                targetPaths: [item.url.path],
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+            if result.failures.isEmpty {
+                self.browserExtensions.removeAll { $0.id == item.id }
+            }
+            self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    public func requestRunMaintenanceTask(_ task: MaintenanceTaskKind) {
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Run \(task.rawValue)?",
+            message: task.subtitle,
+            confirmButtonTitle: "Run Now",
+            onConfirm: { [weak self] in
+                self?.performMaintenanceTask(task)
+            }
+        )
+    }
+
+    private func performMaintenanceTask(_ task: MaintenanceTaskKind) {
+        let service = systemToolkitService
+        isPerformingOperation = true
+        operationProgressText = "Running \(task.rawValue)..."
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.runMaintenanceTask(task)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.recordActivity(ActivityRecord(
+                operationType: .runMaintenance,
+                summary: "\(task.rawValue): \(result.message)",
+                targetPaths: [task.rawValue],
+                outcome: result.succeeded ? .succeeded : .failed,
+                errorDetails: result.succeeded ? [] : [result.message]
+            ))
+            self.showBanner(result.message, isError: !result.succeeded)
         }
     }
 }

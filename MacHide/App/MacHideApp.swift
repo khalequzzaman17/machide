@@ -108,6 +108,27 @@ struct MacHideApp: App {
                 appViewModel.setGlobalFinderVisibility(false)
             }
 
+            if let health = appViewModel.healthSnapshot {
+                let freeDisk = ByteCountFormatter.string(fromByteCount: health.diskFreeBytes, countStyle: .file)
+                let usedRAM = ByteCountFormatter.string(fromByteCount: Int64(health.memoryUsedBytes), countStyle: .memory)
+                let totalRAM = ByteCountFormatter.string(fromByteCount: Int64(health.memoryTotalBytes), countStyle: .memory)
+                Text("Disk Free: \(freeDisk) • RAM: \(usedRAM)/\(totalRAM)")
+            }
+
+            Button("Refresh Health Stats") {
+                appViewModel.refreshHealthSnapshot()
+            }
+
+            if let running = appViewModel.healthSnapshot?.runningApps, !running.isEmpty {
+                Menu("Quit Running App (\(running.count))") {
+                    ForEach(running.prefix(12)) { proc in
+                        Button("Quit \(proc.name)") {
+                            appViewModel.quitRunningAppProcess(pid: proc.id, name: proc.name)
+                        }
+                    }
+                }
+            }
+
             Divider()
 
             Button("Arrange Finder Icons") {

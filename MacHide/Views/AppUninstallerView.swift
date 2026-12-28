@@ -40,6 +40,8 @@ struct AppUninstallerView: View {
                 return app.totalSize >= 500 * 1024 * 1024
             case .unused:
                 return app.isUnused90Days
+            case .intelOnly:
+                return app.architecture == .intel
             }
         }
 
@@ -253,6 +255,17 @@ struct AppUninstallerView: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Color.secondary.opacity(0.18), in: Capsule())
+                            if app.architecture != .unknown {
+                                Text(app.architecture.rawValue)
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        (app.architecture == .intel ? Color.orange : Color.blue).opacity(0.16),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(app.architecture == .intel ? .orange : .blue)
+                            }
                             if app.isSystemApp {
                                 Text("System Protected")
                                     .font(.caption.weight(.semibold))

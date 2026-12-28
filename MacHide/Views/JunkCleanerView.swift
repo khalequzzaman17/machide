@@ -6,6 +6,7 @@ private final class JunkCleanerUIState: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
         case junk = "System & Dev Junk"
         case largeFiles = "Large & Old Files"
+        case duplicates = "Duplicate Files"
         var id: String { rawValue }
     }
 
@@ -39,8 +40,10 @@ struct JunkCleanerView: View {
 
             if uiState.tab == .junk {
                 junkPane
-            } else {
+            } else if uiState.tab == .largeFiles {
                 largeFilesPane
+            } else {
+                duplicatesPane
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -299,6 +302,118 @@ struct JunkCleanerView: View {
         .onAppear {
             if viewModel.largeFiles.isEmpty {
                 viewModel.scanLargeFiles(minimumMB: uiState.minimumSizeMB)
+            }
+        }
+    }
+
+    private var duplicatesPane: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Duplicate Files Finder")
+                        .font(.title2.weight(.bold))
+                    Text("SHA-256 verified duplicates in: \(viewModel.duplicatesScanURL.path)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button("Choose Folder") {
+                    if let url = FolderPicker.chooseFolder(initialURL: viewModel.duplicatesScanURL, title: "Choose Folder for Duplicate Scan") {
+                        viewModel.duplicatesScanURL = url
+                        viewModel.scanDuplicates()
+                    }
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    viewModel.scanDuplicates()
+                } label: {
+                    Label("Scan", systemImage: "doc.on.doc")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isScanningDuplicates)
+
+                let savings = viewModel.duplicateGroups.reduce(0) { $0 + $1.potentialSavings }
+                Button {
+                    viewModel.requestCleanDuplicates()
+                } label: {
+                    Label(
+                        "Trash Duplicates (\(ByteCountFormatter.string(fromByteCount: savings, countStyle: .file)))",
+                        systemImage: "trash.fill"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .disabled(savings == 0 || viewModel.isPerformingOperation)
+            }
+
+            if viewModel.isScanningDuplicates {
+                ProgressView("Hashing files with SHA-256 to find exact duplicates...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.duplicateGroups.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.green)
+                    Text("No duplicate files found")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(viewModel.duplicateGroups) { group in
+                        Section {
+                            ForEach(group.files) { entry in
+                                HStack(spacing: 10) {
+                                    Toggle("", isOn: Binding(
+                                        get: { entry.isSelected },
+                                        set: { _ in viewModel.toggleDuplicateEntry(groupID: group.id, entryID: entry.id) }
+                                    ))
+                                    .labelsHidden()
+                                    .toggleStyle(.checkbox)
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.name)
+                                            .font(.body.weight(.medium))
+                                        Text(entry.url.path)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
+
+                                    Spacer()
+
+                                    Text(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+
+                                    Button {
+                                        NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                                    } label: {
+                                        Image(systemName: "magnifyingglass")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        } header: {
+                            Text("\(group.files.count) identical copies • \(ByteCountFormatter.string(fromByteCount: group.fileSize, countStyle: .file)) each")
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(24)
+        .onAppear {
+            if viewModel.duplicateGroups.isEmpty {
+                viewModel.scanDuplicates()
             }
         }
     }

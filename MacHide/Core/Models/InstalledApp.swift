@@ -70,6 +70,14 @@ public struct AppAssociatedItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Mach-O CPU architecture classification for an installed macOS app.
+public enum AppArchitecture: String, Codable, Sendable {
+    case appleSilicon = "Apple Silicon"
+    case universal = "Universal"
+    case intel = "Intel (Rosetta)"
+    case unknown = "Unknown"
+}
+
 /// Metadata and discovered leftovers for an installed macOS `.app` bundle.
 public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
     public let id: String
@@ -79,6 +87,7 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
     public let bundleURL: URL
     public let bundleSize: Int64
     public let lastUsedDate: Date?
+    public let architecture: AppArchitecture
     public let isSystemApp: Bool
     public var isRunning: Bool
     public var associatedItems: [AppAssociatedItem]
@@ -116,6 +125,7 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         bundleURL: URL,
         bundleSize: Int64,
         lastUsedDate: Date? = nil,
+        architecture: AppArchitecture = .unknown,
         isSystemApp: Bool,
         isRunning: Bool,
         associatedItems: [AppAssociatedItem] = [],
@@ -128,6 +138,7 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         self.bundleURL = bundleURL
         self.bundleSize = bundleSize
         self.lastUsedDate = lastUsedDate
+        self.architecture = architecture
         self.isSystemApp = isSystemApp
         self.isRunning = isRunning
         self.associatedItems = associatedItems
@@ -150,6 +161,7 @@ public enum AppFilterMode: String, CaseIterable, Identifiable, Sendable {
     case running = "Running"
     case large = "Large (500 MB+)"
     case unused = "Unused (90d+)"
+    case intelOnly = "Intel / Rosetta"
 
     public var id: String { rawValue }
 }

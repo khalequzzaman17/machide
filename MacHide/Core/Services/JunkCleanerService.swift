@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 /// Scans and safely cleans user/developer junk caches, logs, Trash, and large/old files.
 public final class JunkCleanerService: @unchecked Sendable {
@@ -170,5 +171,102 @@ public final class JunkCleanerService: @unchecked Sendable {
             bytesFreed: bytesFreed,
             terminatedRunningApp: false
         )
+    }
+
+    // MARK: - Duplicate Files (Size + SHA-256)
+
+    /// Finds byte-identical duplicate files in `directoryURL` using two-phase size grouping + SHA-256 hashing.
+    public func scanDuplicates(in directoryURL: URL, minimumBytes: Int64 = 1024) -> [DuplicateGroup] {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: directoryURL,
+            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey, .isPackageKey],
+            options: [.skipsHiddenFiles],
+            errorHandler: { _, _ in true }
+        ) else {
+            return []
+        }
+
+        var bySize: [Int64: [(URL, Date?)]] = [:]
+        for case let fileURL as URL in enumerator {
+            let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey, .isSymbolicLinkKey, .isPackageKey])
+            if values?.isSymbolicLink == true { continue }
+            if values?.isPackage == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard values?.isRegularFile == true else { continue }
+            let size = Int64(values?.fileSize ?? 0)
+            guard size >= minimumBytes else { continue }
+            bySize[size, default: []].append((fileURL, values?.contentModificationDate))
+        }
+
+        var groups: [DuplicateGroup] = []
+        for (size, candidates) in bySize where candidates.count >= 2 {
+            var byHash: [String: [(URL, Date?)]] = [:]
+            for (url, modDate) in candidates {
+                if let digest = sha256Hex(of: url) {
+                    byHash[digest, default: []].append((url, modDate))
+                }
+            }
+
+            for (digest, matched) in byHash where matched.count >= 2 {
+                // Keep the newest file unselected by default; pre-select older duplicates for cleanup.
+                let sorted = matched.sorted { ($0.1 ?? .distantPast) > ($1.1 ?? .distantPast) }
+                let entries = sorted.enumerated().map { index, pair in
+                    DuplicateFileEntry(
+                        url: pair.0,
+                        size: size,
+                        modificationDate: pair.1,
+                        isSelected: index > 0
+                    )
+                }
+                groups.append(DuplicateGroup(sha256: digest, fileSize: size, files: entries))
+            }
+        }
+
+        return groups.sorted { $0.potentialSavings > $1.potentialSavings }
+    }
+
+    /// Moves selected duplicate file entries to Trash.
+    public func removeDuplicates(_ entries: [DuplicateFileEntry]) -> AppUninstallResult {
+        let fm = FileManager.default
+        var trashed: [String] = []
+        var failures: [(path: String, reason: String)] = []
+        var bytesFreed: Int64 = 0
+
+        for entry in entries {
+            do {
+                try fm.trashItem(at: entry.url, resultingItemURL: nil)
+                trashed.append(entry.url.path)
+                bytesFreed += entry.size
+            } catch {
+                failures.append((path: entry.url.path, reason: error.localizedDescription))
+            }
+        }
+
+        return AppUninstallResult(
+            appName: "Duplicate Files",
+            trashedPaths: trashed,
+            failures: failures,
+            bytesFreed: bytesFreed,
+            terminatedRunningApp: false
+        )
+    }
+
+    private func sha256Hex(of url: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = handle.readData(ofLength: 64 * 1024)
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 }
