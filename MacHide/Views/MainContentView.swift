@@ -20,6 +20,7 @@ struct SidebarView: View {
 
             Section("System & Maintenance") {
                 sidebarRow(.backgroundAgents)
+                sidebarRow(.systemTweaks)
                 sidebarRow(.maintenance)
             }
 
@@ -97,6 +98,8 @@ struct MainContentView: View {
                         JunkCleanerView(viewModel: viewModel)
                     case .backgroundAgents:
                         BackgroundAgentsView(viewModel: viewModel)
+                    case .systemTweaks:
+                        SystemTweaksView(viewModel: viewModel)
                     case .maintenance:
                         MaintenanceView(viewModel: viewModel)
                     case .activityHistory:

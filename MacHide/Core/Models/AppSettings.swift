@@ -126,6 +126,7 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
     case appUninstaller = "App Uninstaller"
     case junkCleaner = "Junk & Space"
     case backgroundAgents = "Background Agents"
+    case systemTweaks = "System Tweaks & AI"
     case maintenance = "Maintenance & Tools"
     case activityHistory = "Activity History"
     case settings = "Settings"
@@ -148,6 +149,8 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
             return "sparkles"
         case .backgroundAgents:
             return "cpu.fill"
+        case .systemTweaks:
+            return "brain.head.profile"
         case .maintenance:
             return "wrench.and.screwdriver.fill"
         case .activityHistory:

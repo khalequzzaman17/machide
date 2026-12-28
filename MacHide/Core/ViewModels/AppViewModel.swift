@@ -50,6 +50,9 @@ public final class AppViewModel: ObservableObject {
     @Published public var spaceLensEntries: [SpaceLensEntry] = []
     @Published public var smartScanReport: SmartScanReport?
     @Published public var homebrewPackages: [HomebrewPackageItem] = []
+    @Published public var systemTweaks: [SystemTweakItem] = []
+    @Published public var aiAssets: [AIAssetItem] = []
+    @Published public var timeMachineSnapshots: [TimeMachineSnapshotItem] = []
     @Published public var healthSnapshot: SystemHealthSnapshot?
     @Published public var batteryHealth: BatteryHealthInfo?
     @Published public var largeFilesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
@@ -67,6 +70,9 @@ public final class AppViewModel: ObservableObject {
     @Published public var isScanningSpaceLens: Bool = false
     @Published public var isRunningSmartScan: Bool = false
     @Published public var isScanningBrew: Bool = false
+    @Published public var isScanningTweaks: Bool = false
+    @Published public var isScanningAIAssets: Bool = false
+    @Published public var isScanningSnapshots: Bool = false
     @Published public var isPerformingOperation: Bool = false
     @Published public var operationProgressText: String?
     @Published public var statusBannerMessage: String?
@@ -88,6 +94,7 @@ public final class AppViewModel: ObservableObject {
     public let backgroundAgentsService: BackgroundAgentsService
     public let junkCleanerService: JunkCleanerService
     public let systemToolkitService: SystemToolkitService
+    public let systemTweaksService: SystemTweaksService
 
     private var smartScanTask: Task<Void, Never>?
     private var spaceLensTask: Task<Void, Never>?
@@ -106,7 +113,8 @@ public final class AppViewModel: ObservableObject {
         uninstallerService: AppUninstallerService = AppUninstallerService(),
         backgroundAgentsService: BackgroundAgentsService = BackgroundAgentsService(),
         junkCleanerService: JunkCleanerService = JunkCleanerService(),
-        systemToolkitService: SystemToolkitService = SystemToolkitService()
+        systemToolkitService: SystemToolkitService = SystemToolkitService(),
+        systemTweaksService: SystemTweaksService = SystemTweaksService()
     ) {
         self.finderService = finderService
         self.itemService = itemService
@@ -122,6 +130,7 @@ public final class AppViewModel: ObservableObject {
         self.backgroundAgentsService = backgroundAgentsService
         self.junkCleanerService = junkCleanerService
         self.systemToolkitService = systemToolkitService
+        self.systemTweaksService = systemTweaksService
 
         var loadedSettings = settingsStore.load()
         var initialURL = URL(fileURLWithPath: loadedSettings.defaultScanDirectoryPath)
@@ -2062,6 +2071,234 @@ public final class AppViewModel: ObservableObject {
             ))
             self.refreshHealthSnapshot()
             self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    // MARK: - System Tweaks, AI Assets, Snapshots & Simulators
+
+    public func loadSystemTweaks() {
+        guard !isScanningTweaks else { return }
+        isScanningTweaks = true
+        let service = systemTweaksService
+        Task { [weak self] in
+            let tweaks = await Task.detached(priority: .userInitiated) {
+                service.loadTweaksWithCurrentState()
+            }.value
+            guard let self else { return }
+            self.systemTweaks = tweaks
+            self.isScanningTweaks = false
+        }
+    }
+
+    public func toggleSystemTweak(_ item: SystemTweakItem) {
+        let apply = !item.isApplied
+        let service = systemTweaksService
+        isPerformingOperation = true
+        Task { [weak self] in
+            let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try service.setTweak(item, apply: apply) }
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            switch result {
+            case .success:
+                if let idx = self.systemTweaks.firstIndex(where: { $0.id == item.id }) {
+                    self.systemTweaks[idx].isApplied = apply
+                }
+                self.recordActivity(ActivityRecord(
+                    operationType: .systemTweak,
+                    summary: "\(apply ? "Applied" : "Reverted") tweak '\(item.title)'",
+                    targetPaths: ["\(item.domain) \(item.key)"],
+                    outcome: .succeeded
+                ))
+                self.showBanner("\(apply ? "Applied" : "Reverted") '\(item.title)'.", isError: false)
+            case .failure(let error):
+                self.showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    public func applyAllTweaksInCategory(_ category: SystemTweakCategory, apply: Bool) {
+        let targets = systemTweaks.filter { $0.category == category && $0.isApplied != apply }
+        guard !targets.isEmpty else {
+            showBanner("All \(category.rawValue) tweaks are already \(apply ? "applied" : "at defaults").", isError: false)
+            return
+        }
+        let service = systemTweaksService
+        isPerformingOperation = true
+        operationProgressText = "\(apply ? "Applying" : "Reverting") \(targets.count) tweak(s)..."
+        Task { [weak self] in
+            let count = await Task.detached(priority: .userInitiated) {
+                var ok = 0
+                for item in targets {
+                    if (try? service.setTweak(item, apply: apply)) != nil { ok += 1 }
+                }
+                return ok
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.loadSystemTweaks()
+            self.recordActivity(ActivityRecord(
+                operationType: .systemTweak,
+                summary: "\(apply ? "Applied" : "Reverted") \(count) \(category.rawValue) tweak(s)",
+                targetPaths: targets.map { "\($0.domain) \($0.key)" },
+                outcome: .succeeded
+            ))
+            self.showBanner("\(apply ? "Applied" : "Reverted") \(count) tweak(s).", isError: false)
+        }
+    }
+
+    public func revertAllSystemTweaks() {
+        let applied = systemTweaks.filter(\.isApplied)
+        guard !applied.isEmpty else {
+            showBanner("All tweaks are already at macOS defaults.", isError: false)
+            return
+        }
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Revert All \(applied.count) System Tweaks?",
+            message: "This restores all Apple Intelligence, Privacy, and UX tweaks back to macOS defaults.",
+            confirmButtonTitle: "Revert All",
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                let service = self.systemTweaksService
+                self.isPerformingOperation = true
+                Task { [weak self] in
+                    await Task.detached(priority: .userInitiated) {
+                        for item in applied { try? service.setTweak(item, apply: false) }
+                    }.value
+                    guard let self else { return }
+                    self.isPerformingOperation = false
+                    self.loadSystemTweaks()
+                    self.showBanner("Reverted \(applied.count) tweak(s) to macOS defaults.", isError: false)
+                }
+            }
+        )
+    }
+
+    public func exportAppleIntelligenceProfileToDesktop() {
+        let xml = systemTweaksService.generateAppleIntelligenceBlockProfile()
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let profileURL = desktop.appendingPathComponent("MacPulse-Disable-AppleIntelligence.mobileconfig")
+        do {
+            try xml.write(to: profileURL, atomically: true, encoding: .utf8)
+            showBanner("Saved profile to Desktop/MacPulse-Disable-AppleIntelligence.mobileconfig (double-click to install in System Settings).", isError: false)
+        } catch {
+            showBanner(error.localizedDescription, isError: true)
+        }
+    }
+
+    public func scanAIAssets() {
+        guard !isScanningAIAssets else { return }
+        isScanningAIAssets = true
+        let service = systemTweaksService
+        Task { [weak self] in
+            let assets = await Task.detached(priority: .userInitiated) {
+                service.scanAIAssets()
+            }.value
+            guard let self else { return }
+            self.aiAssets = assets
+            self.isScanningAIAssets = false
+        }
+    }
+
+    public func toggleAIAsset(id: String) {
+        guard let idx = aiAssets.firstIndex(where: { $0.id == id }) else { return }
+        aiAssets[idx].isSelected.toggle()
+    }
+
+    public func requestPurgeAIAssets() {
+        let selected = aiAssets.filter(\.isSelected)
+        guard !selected.isEmpty else {
+            showBanner("Select at least one AI asset to purge.", isError: true)
+            return
+        }
+        let bytes = selected.reduce(0) { $0 + $1.size }
+        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Purge \(selected.count) AI Asset(s) (\(sizeText))?",
+            message: "Moves selected Apple Intelligence / generative model caches to Trash (macOS can re-download them later if you re-enable Apple Intelligence).",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                let service = self.systemTweaksService
+                self.isPerformingOperation = true
+                Task { [weak self] in
+                    let res = await Task.detached(priority: .userInitiated) {
+                        service.purgeAIAssets(selected)
+                    }.value
+                    guard let self else { return }
+                    self.isPerformingOperation = false
+                    self.addBytesFreed(res.bytesFreed)
+                    let freed = ByteCountFormatter.string(fromByteCount: res.bytesFreed, countStyle: .file)
+                    let summary = "Purged \(res.trashedPaths.count) AI asset(s) (\(freed) freed)"
+                    self.recordActivity(ActivityRecord(
+                        operationType: .purgeAIAssets,
+                        summary: summary,
+                        targetPaths: res.trashedPaths,
+                        outcome: res.outcome,
+                        errorDetails: res.failures.map { "\($0.path): \($0.reason)" }
+                    ))
+                    let removed = Set(res.trashedPaths)
+                    self.aiAssets.removeAll { removed.contains($0.url.path) }
+                    self.showBanner(summary, isError: !res.failures.isEmpty)
+                }
+            }
+        )
+    }
+
+    public func scanTimeMachineSnapshots() {
+        guard !isScanningSnapshots else { return }
+        isScanningSnapshots = true
+        let service = systemTweaksService
+        Task { [weak self] in
+            let snaps = await Task.detached(priority: .userInitiated) {
+                service.listTimeMachineSnapshots()
+            }.value
+            guard let self else { return }
+            self.timeMachineSnapshots = snaps
+            self.isScanningSnapshots = false
+        }
+    }
+
+    public func requestDeleteTimeMachineSnapshot(_ snapshot: TimeMachineSnapshotItem) {
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Delete Local Snapshot '\(snapshot.dateLabel)'?",
+            message: "Deletes this local APFS Time Machine snapshot to free purgeable space (requires admin).",
+            confirmButtonTitle: "Delete Snapshot",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                let service = self.systemTweaksService
+                self.isPerformingOperation = true
+                Task { [weak self] in
+                    let res = await Task.detached(priority: .userInitiated) {
+                        service.deleteTimeMachineSnapshot(snapshot)
+                    }.value
+                    guard let self else { return }
+                    self.isPerformingOperation = false
+                    if res.succeeded {
+                        self.timeMachineSnapshots.removeAll { $0.id == snapshot.id }
+                    }
+                    self.showBanner(res.message, isError: !res.succeeded)
+                }
+            }
+        )
+    }
+
+    public func deleteUnavailableSimulators() {
+        let service = systemTweaksService
+        isPerformingOperation = true
+        operationProgressText = "Cleaning unavailable Xcode simulators..."
+        Task { [weak self] in
+            let res = await Task.detached(priority: .userInitiated) {
+                service.deleteUnavailableSimulators()
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.showBanner(res.message, isError: !res.succeeded)
         }
     }
 }

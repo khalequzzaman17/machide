@@ -41,9 +41,18 @@ public final class JunkCleanerService: @unchecked Sendable {
         scanChildren(of: userLib.appendingPathComponent("Logs"), category: .userLogs)
         scanChildren(of: userLib.appendingPathComponent("Logs/DiagnosticReports"), category: .userLogs)
 
-        // 2. Xcode DerivedData & Archives/DeviceSupport caches
+        // 2. Xcode DerivedData, DeviceSupport & CoreSimulator Caches
         let derivedData = userLib.appendingPathComponent("Developer/Xcode/DerivedData")
         scanChildren(of: derivedData, category: .developerCaches)
+        scanChildren(of: userLib.appendingPathComponent("Developer/Xcode/iOS DeviceSupport"), category: .developerCaches)
+        scanChildren(of: userLib.appendingPathComponent("Developer/Xcode/watchOS DeviceSupport"), category: .developerCaches)
+        let simCaches = userLib.appendingPathComponent("Developer/CoreSimulator/Caches")
+        if fm.fileExists(atPath: simCaches.path) {
+            let size = sizeCalculator.directorySize(at: simCaches)
+            if size > 0 {
+                items.append(JunkItem(url: simCaches, name: "CoreSimulator Caches", category: .developerCaches, size: size, isSelected: true))
+            }
+        }
 
         // 3. Package Manager Caches (SwiftPM, Homebrew, npm, Composer)
         let pkgDirs: [(URL, String)] = [

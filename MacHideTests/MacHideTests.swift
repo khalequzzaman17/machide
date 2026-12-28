@@ -1057,6 +1057,35 @@ public final class MacHideTestSuite {
         try expectTrue(report.contains("Discovered Apps:** 12"))
     }
 
+    // 35. RemoveMacAI-inspired System Tweaks, AI Assets, and Time Machine Snapshot parsing
+    func testSystemTweaksAIAssetsAndSnapshots() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let fakeHome = try makeFolder("AIHome")
+        let fakeSysLib = try makeFolder("AISysLib")
+
+        _ = try makeFile("AIHome/Library/Caches/com.apple.generativeexperiences/model.bin", contents: "weights")
+        _ = try makeFile("AISysLib/AssetsV2/com_apple_MobileAsset_UAF_FM_GenerativeModels/asset.dat", contents: "fm")
+
+        let tweaksService = SystemTweaksService()
+        let assets = tweaksService.scanAIAssets(homeDirectory: fakeHome, systemLibrary: fakeSysLib)
+        try expectEqual(assets.count, 2)
+        try expectTrue(assets.contains { !$0.requiresAdmin && $0.name == "Generative Experiences Cache" })
+        try expectTrue(assets.contains { $0.requiresAdmin })
+
+        let profileXML = tweaksService.generateAppleIntelligenceBlockProfile()
+        try expectTrue(profileXML.contains("allowWritingTools"))
+        try expectTrue(profileXML.contains("com.macpulse.profile.disable-ai"))
+
+        let sampleTM = """
+        Snapshots for disk /:
+        com.apple.TimeMachine.2026-12-27-101500.local
+        com.apple.TimeMachine.2026-12-28-041200.local
+        """
+        let snaps = tweaksService.parseTimeMachineSnapshots(sampleTM)
+        try expectEqual(snaps.count, 2)
+        try expectEqual(snaps[0].dateLabel, "2026-12-27-101500")
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -1093,7 +1122,8 @@ public final class MacHideTestSuite {
             ("testShredderCaskDetectionAndStorageAlerts", testShredderCaskDetectionAndStorageAlerts),
             ("testFileLockAppBackupAndCPULoad", testFileLockAppBackupAndCPULoad),
             ("testTotalBytesFreedPersistence", testTotalBytesFreedPersistence),
-            ("testMemoryBreakdownAndDiagnosticReport", testMemoryBreakdownAndDiagnosticReport)
+            ("testMemoryBreakdownAndDiagnosticReport", testMemoryBreakdownAndDiagnosticReport),
+            ("testSystemTweaksAIAssetsAndSnapshots", testSystemTweaksAIAssetsAndSnapshots)
         ]
 
         var passed = 0
