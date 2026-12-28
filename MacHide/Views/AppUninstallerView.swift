@@ -1,11 +1,13 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import MacHideCore
 
 private final class AppUninstallerUIState: ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
         case installedApps = "Installed Apps"
         case orphanedLeftovers = "Orphaned Leftovers"
+        case systemPlugins = "System Plugins"
         var id: String { rawValue }
     }
 
@@ -14,6 +16,7 @@ private final class AppUninstallerUIState: ObservableObject {
     @Published var selectedAppID: String?
     @Published var sortOrder: AppSortOrder = .name
     @Published var filterMode: AppFilterMode = .all
+    @Published var isDropTargeted: Bool = false
 }
 
 struct AppUninstallerView: View {
@@ -99,11 +102,21 @@ struct AppUninstallerView: View {
                     appDetailPane
                         .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else {
+            } else if uiState.mode == .orphanedLeftovers {
                 orphanedLeftoversPane
+            } else {
+                systemPluginsPane
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Color.accentColor, lineWidth: uiState.isDropTargeted ? 2.5 : 0)
+                .padding(6)
+        )
+        .onDrop(of: [.fileURL], isTargeted: $uiState.isDropTargeted) { providers in
+            handleDroppedApp(providers: providers)
+        }
         .onAppear {
             if viewModel.installedApps.isEmpty {
                 viewModel.scanInstalledApps()
@@ -530,5 +543,129 @@ struct AppUninstallerView: View {
                 viewModel.scanOrphanedLeftovers()
             }
         }
+    }
+
+    private var systemPluginsPane: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("System & Audio Plug-Ins")
+                        .font(.title2.weight(.bold))
+                    Text("Audio Components/VST/VST3/HAL, Preference Panes, and QuickLook Plug-Ins.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    viewModel.scanSystemPlugins()
+                } label: {
+                    Label("Rescan Plugins", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isScanningPlugins)
+            }
+
+            if viewModel.isScanningPlugins && viewModel.systemPlugins.isEmpty {
+                ProgressView("Scanning system and user plugin folders...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.systemPlugins.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "puzzlepiece.extension")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.secondary)
+                    Text("No third-party plugins found")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(SystemPluginCategory.allCases) { category in
+                        let catPlugins = viewModel.systemPlugins.filter { $0.category == category }
+                        if !catPlugins.isEmpty {
+                            Section(category.rawValue) {
+                                ForEach(catPlugins) { plugin in
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Text(plugin.name)
+                                                    .font(.body.weight(.medium))
+                                                if plugin.requiresElevatedPermissions {
+                                                    Text("System/Admin")
+                                                        .font(.caption2)
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1)
+                                                        .background(Color.orange.opacity(0.2), in: Capsule())
+                                                        .foregroundStyle(.orange)
+                                                }
+                                            }
+                                            Text(plugin.url.path)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                        }
+
+                                        Spacer()
+
+                                        Text(ByteCountFormatter.string(fromByteCount: plugin.size, countStyle: .file))
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+
+                                        Button {
+                                            viewModel.requestRemoveSystemPlugin(plugin)
+                                        } label: {
+                                            Image(systemName: "trash")
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                        .tint(.red)
+                                        .disabled(viewModel.isPerformingOperation)
+
+                                        Button {
+                                            NSWorkspace.shared.activateFileViewerSelecting([plugin.url])
+                                        } label: {
+                                            Image(systemName: "magnifyingglass")
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.mini)
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                    }
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(24)
+        .onAppear {
+            if viewModel.systemPlugins.isEmpty {
+                viewModel.scanSystemPlugins()
+            }
+        }
+    }
+
+    private func handleDroppedApp(providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            handled = true
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let url: URL? = if let data = item as? Data {
+                    URL(dataRepresentation: data, relativeTo: nil)
+                } else {
+                    item as? URL
+                }
+                guard let url else { return }
+                Task { @MainActor in
+                    if let appID = viewModel.inspectDroppedApp(at: url) {
+                        uiState.mode = .installedApps
+                        uiState.selectedAppID = appID
+                    }
+                }
+            }
+        }
+        return handled
     }
 }

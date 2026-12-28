@@ -110,6 +110,30 @@ struct MacHideApp: App {
 
             Divider()
 
+            Button("Arrange Finder Icons") {
+                appViewModel.arrangeFinderIconsManually()
+            }
+
+            Button("Open App Uninstaller") {
+                appViewModel.selectedSidebarItem = .appUninstaller
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+            }
+
+            Button("Open Junk & Space") {
+                appViewModel.selectedSidebarItem = .junkCleaner
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+            }
+
+            Button("Open Background Agents") {
+                appViewModel.selectedSidebarItem = .backgroundAgents
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+            }
+
+            Divider()
+
             Button("Open MacHide") {
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 openWindow(id: "main")

@@ -15,6 +15,9 @@ public struct ActivityRecord: Identifiable, Codable, Equatable, Sendable {
         case cleanOrphanedLeftovers = "Clean Orphaned Leftovers"
         case toggleBackgroundAgent = "Toggle Background Agent"
         case removeBackgroundAgent = "Remove Background Agent"
+        case cleanJunk = "Clean Junk"
+        case removeLargeFiles = "Remove Large Files"
+        case removePlugin = "Remove System Plugin"
         case undo = "Undo Operation"
     }
 

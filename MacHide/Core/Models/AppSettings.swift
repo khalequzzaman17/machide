@@ -94,6 +94,7 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
     case hiddenItems = "Hidden Items"
     case bulkOperations = "Bulk Operations"
     case appUninstaller = "App Uninstaller"
+    case junkCleaner = "Junk & Space"
     case backgroundAgents = "Background Agents"
     case activityHistory = "Activity History"
     case settings = "Settings"
@@ -112,6 +113,8 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable, Sendable 
             return "slider.horizontal.3"
         case .appUninstaller:
             return "trash.slash.fill"
+        case .junkCleaner:
+            return "sparkles"
         case .backgroundAgents:
             return "cpu.fill"
         case .activityHistory:

@@ -803,6 +803,47 @@ public final class MacHideTestSuite {
         try expectTrue(agents[0].isLoaded)
     }
 
+    // 23. JunkCleanerService junk & large files / installer detection
+    func testJunkCleanerAndLargeFilesScanner() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let fakeHome = try makeFolder("JunkHome")
+        let downloads = try makeFolder("Downloads")
+
+        _ = try makeFile("JunkHome/Library/Caches/com.test.app/cache.dat", contents: "cache-bytes")
+        _ = try makeFile("JunkHome/Library/Logs/test.log", contents: "log-bytes")
+        _ = try makeFile("JunkHome/Library/Developer/Xcode/DerivedData/MyApp-abc/Build.dat", contents: "derived")
+        _ = try makeFile("Downloads/AppInstaller.dmg", contents: "dmg-payload")
+        _ = try makeFile("Downloads/SmallNote.txt", contents: "tiny")
+
+        let cleaner = JunkCleanerService()
+        let junk = cleaner.scanJunk(homeDirectory: fakeHome, includeTrash: false)
+        let junkCategories = Set(junk.map(\.category))
+        try expectTrue(junkCategories.contains(.userCaches))
+        try expectTrue(junkCategories.contains(.userLogs))
+        try expectTrue(junkCategories.contains(.developerCaches))
+
+        let largeAndInstallers = cleaner.scanLargeFiles(in: downloads, minimumBytes: 1024 * 1024, includeInstallers: true)
+        try expectEqual(largeAndInstallers.count, 1)
+        try expectEqual(largeAndInstallers[0].name, "AppInstaller.dmg")
+        try expectTrue(largeAndInstallers[0].isInstallerArchive)
+    }
+
+    // 24. System plugins discovery
+    func testSystemPluginsDiscovery() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let fakeHome = try makeFolder("PluginHome")
+        let fakeSysLib = try makeFolder("PluginSysLib")
+
+        _ = try makeFile("PluginHome/Library/Audio/Plug-Ins/VST3/MySynth.vst3/Contents/Info.plist", contents: "vst")
+        _ = try makeFile("PluginSysLib/PreferencePanes/MyPane.prefPane/Contents/Info.plist", contents: "pane")
+
+        let uninstaller = AppUninstallerService()
+        let plugins = uninstaller.scanSystemPlugins(homeDirectory: fakeHome, systemLibrary: fakeSysLib)
+        try expectEqual(plugins.count, 2)
+        try expectTrue(plugins.contains { $0.name == "MySynth" && $0.category == .audio && !$0.requiresElevatedPermissions })
+        try expectTrue(plugins.contains { $0.name == "MyPane" && $0.category == .preferencePanes && $0.requiresElevatedPermissions })
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -827,7 +868,9 @@ public final class MacHideTestSuite {
             ("testAppUninstallerDiscoveryLeftoversResetAndUninstall", testAppUninstallerDiscoveryLeftoversResetAndUninstall),
             ("testScanSummaryBSDHiddenCounts", testScanSummaryBSDHiddenCounts),
             ("testBOMReceiptAndOrphanedLeftoversScanner", testBOMReceiptAndOrphanedLeftoversScanner),
-            ("testBackgroundAgentsDiscovery", testBackgroundAgentsDiscovery)
+            ("testBackgroundAgentsDiscovery", testBackgroundAgentsDiscovery),
+            ("testJunkCleanerAndLargeFilesScanner", testJunkCleanerAndLargeFilesScanner),
+            ("testSystemPluginsDiscovery", testSystemPluginsDiscovery)
         ]
 
         var passed = 0

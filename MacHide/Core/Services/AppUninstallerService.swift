@@ -558,6 +558,96 @@ public final class AppUninstallerService: @unchecked Sendable {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
+    // MARK: - System Plugins (Audio, PreferencePanes, QuickLook)
+
+    /// Discovers installed Audio Plug-Ins, Preference Panes, and QuickLook Plug-Ins.
+    public func scanSystemPlugins(
+        homeDirectory: URL? = nil,
+        systemLibrary: URL? = nil
+    ) -> [SystemPluginItem] {
+        let fm = FileManager.default
+        let home = homeDirectory ?? fm.homeDirectoryForCurrentUser
+        let userLib = home.appendingPathComponent("Library", isDirectory: true)
+        let sysLib = systemLibrary ?? URL(fileURLWithPath: "/Library", isDirectory: true)
+
+        let locations: [(URL, SystemPluginCategory, Bool)] = [
+            (userLib.appendingPathComponent("Audio/Plug-Ins/Components"), .audio, false),
+            (userLib.appendingPathComponent("Audio/Plug-Ins/VST"), .audio, false),
+            (userLib.appendingPathComponent("Audio/Plug-Ins/VST3"), .audio, false),
+            (sysLib.appendingPathComponent("Audio/Plug-Ins/Components"), .audio, true),
+            (sysLib.appendingPathComponent("Audio/Plug-Ins/VST"), .audio, true),
+            (sysLib.appendingPathComponent("Audio/Plug-Ins/VST3"), .audio, true),
+            (sysLib.appendingPathComponent("Audio/Plug-Ins/HAL"), .audio, true),
+            (userLib.appendingPathComponent("PreferencePanes"), .preferencePanes, false),
+            (sysLib.appendingPathComponent("PreferencePanes"), .preferencePanes, true),
+            (userLib.appendingPathComponent("QuickLook"), .quickLook, false),
+            (sysLib.appendingPathComponent("QuickLook"), .quickLook, true)
+        ]
+
+        var plugins: [SystemPluginItem] = []
+        var seen = Set<String>()
+
+        for (dir, category, requiresAdmin) in locations {
+            guard let contents = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+                continue
+            }
+            for child in contents {
+                let path = child.standardizedFileURL.path
+                guard !seen.contains(path) else { continue }
+                seen.insert(path)
+                let size = directorySize(at: child)
+                plugins.append(SystemPluginItem(
+                    url: child,
+                    category: category,
+                    size: size,
+                    requiresElevatedPermissions: requiresAdmin
+                ))
+            }
+        }
+
+        return plugins.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Removes a system/user plugin by moving it to Trash (with admin elevation if needed).
+    public func removeSystemPlugin(_ plugin: SystemPluginItem) -> AppUninstallResult {
+        let item = AppAssociatedItem(
+            url: plugin.url,
+            name: plugin.name,
+            category: .applicationSupport,
+            size: plugin.size,
+            isSelected: true,
+            requiresElevatedPermissions: plugin.requiresElevatedPermissions
+        )
+        if plugin.requiresElevatedPermissions {
+            let res = trashItemsWithAdminPrivileges([item])
+            return AppUninstallResult(
+                appName: plugin.name,
+                trashedPaths: res.trashedPaths,
+                failures: res.failures,
+                bytesFreed: res.bytesFreed,
+                terminatedRunningApp: false
+            )
+        }
+        do {
+            try FileManager.default.trashItem(at: plugin.url, resultingItemURL: nil)
+            return AppUninstallResult(
+                appName: plugin.name,
+                trashedPaths: [plugin.url.path],
+                failures: [],
+                bytesFreed: plugin.size,
+                terminatedRunningApp: false
+            )
+        } catch {
+            return AppUninstallResult(
+                appName: plugin.name,
+                trashedPaths: [],
+                failures: [(path: plugin.url.path, reason: error.localizedDescription)],
+                bytesFreed: 0,
+                terminatedRunningApp: false
+            )
+        }
+    }
+
     /// Resets an app by trashing its caches, preferences, containers, and logs while keeping the `.app` bundle.
     public func resetApp(_ app: InstalledAppInfo) -> AppUninstallResult {
         let resettableIDs = Set(

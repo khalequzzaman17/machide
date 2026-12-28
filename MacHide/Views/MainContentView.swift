@@ -65,6 +65,8 @@ struct MainContentView: View {
                         BulkOperationsView(viewModel: viewModel)
                     case .appUninstaller:
                         AppUninstallerView(viewModel: viewModel)
+                    case .junkCleaner:
+                        JunkCleanerView(viewModel: viewModel)
                     case .backgroundAgents:
                         BackgroundAgentsView(viewModel: viewModel)
                     case .activityHistory:

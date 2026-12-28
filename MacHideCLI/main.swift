@@ -74,6 +74,71 @@ struct MacHideCLI {
             print("Applied saved folder rules (\(updated) item(s) updated).")
             return 0
 
+        case "arrange-finder":
+            finderService.arrangeOpenFinderWindowsByName()
+            print("Arranged open Finder Icon View windows serially by name.")
+            return 0
+
+        case "apps":
+            let uninstaller = AppUninstallerService()
+            let apps = uninstaller.discoverInstalledApps()
+            for app in apps {
+                let size = ByteCountFormatter.string(fromByteCount: app.totalSize, countStyle: .file)
+                let running = app.isRunning ? " [Running]" : ""
+                print("\(app.name) (v\(app.version)) - \(size)\(running) | \(app.bundleIdentifier ?? "no-id") | \(app.bundleURL.path)")
+            }
+            print("Total: \(apps.count) app(s)")
+            return 0
+
+        case "orphans":
+            let uninstaller = AppUninstallerService()
+            let apps = uninstaller.discoverInstalledApps()
+            let orphans = uninstaller.scanOrphanedLeftovers(installedApps: apps)
+            for item in orphans {
+                let size = ByteCountFormatter.string(fromByteCount: item.size, countStyle: .file)
+                print("[\(item.category.rawValue)] \(item.name) (\(size)) -> \(item.url.path)")
+            }
+            print("Total orphaned leftovers: \(orphans.count)")
+            return 0
+
+        case "agents":
+            let service = BackgroundAgentsService()
+            let agents = service.discoverAgents()
+            for agent in agents {
+                let state = agent.isLoaded ? "LOADED" : "UNLOADED"
+                print("[\(state)] [\(agent.scope.rawValue)] \(agent.label) -> \(agent.plistURL.path)")
+            }
+            print("Total agents: \(agents.count)")
+            return 0
+
+        case "uninstall":
+            guard args.count >= 2 else {
+                fputs("Usage: machide uninstall <app-name-or-path>\n", stderr)
+                return 1
+            }
+            let query = args[1]
+            let uninstaller = AppUninstallerService()
+            var targetApp: InstalledAppInfo?
+            if query.hasSuffix(".app") && FileManager.default.fileExists(atPath: query) {
+                targetApp = uninstaller.buildAppInfo(at: URL(fileURLWithPath: query))
+            } else {
+                let apps = uninstaller.discoverInstalledApps()
+                targetApp = apps.first { $0.name.caseInsensitiveCompare(query) == .orderedSame || $0.bundleIdentifier?.caseInsensitiveCompare(query) == .orderedSame }
+            }
+            guard var app = targetApp else {
+                fputs("Application not found: \(query)\n", stderr)
+                return 1
+            }
+            app.associatedItems = uninstaller.scanAssociatedItems(for: app)
+            let selectedIDs = Set(app.associatedItems.filter(\.isSelected).map(\.id))
+            let result = uninstaller.uninstallApp(app, selectedItemIDs: selectedIDs, terminateIfRunning: true)
+            let freed = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            print("Uninstalled \(app.name): \(result.trashedPaths.count) trashed (\(freed) freed), \(result.failures.count) failed")
+            for failure in result.failures {
+                fputs("  Failed [\(failure.path)]: \(failure.reason)\n", stderr)
+            }
+            return result.failures.isEmpty ? 0 : 1
+
         case "--help", "-h", "help":
             printUsage()
             return 0
@@ -95,6 +160,11 @@ struct MacHideCLI {
           machide hide <path>... [--recursive]   Hide files/folders using BSD UF_HIDDEN flag
           machide show <path>... [--recursive]   Unhide files/folders using BSD UF_HIDDEN flag
           machide apply-rules                    Apply all saved background folder rules now
+          machide arrange-finder                 Arrange open Finder Icon View windows by name
+          machide apps                           List installed macOS applications
+          machide uninstall <name|path>          Uninstall an app and its leftovers to Trash
+          machide orphans                        List orphaned leftovers from deleted apps
+          machide agents                         List LaunchAgents and LaunchDaemons
         """)
     }
 }

@@ -39,10 +39,17 @@ public final class AppViewModel: ObservableObject {
     @Published public var installedApps: [InstalledAppInfo] = []
     @Published public var orphanedLeftovers: [OrphanedLeftoverItem] = []
     @Published public var backgroundAgents: [BackgroundAgentItem] = []
+    @Published public var junkItems: [JunkItem] = []
+    @Published public var largeFiles: [LargeFileItem] = []
+    @Published public var systemPlugins: [SystemPluginItem] = []
+    @Published public var largeFilesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
     @Published public var isScanning: Bool = false
     @Published public var isScanningApps: Bool = false
     @Published public var isScanningOrphans: Bool = false
     @Published public var isScanningAgents: Bool = false
+    @Published public var isScanningJunk: Bool = false
+    @Published public var isScanningLargeFiles: Bool = false
+    @Published public var isScanningPlugins: Bool = false
     @Published public var isPerformingOperation: Bool = false
     @Published public var operationProgressText: String?
     @Published public var statusBannerMessage: String?
@@ -61,6 +68,7 @@ public final class AppViewModel: ObservableObject {
     public let exportImportService: ExportImportService
     public let uninstallerService: AppUninstallerService
     public let backgroundAgentsService: BackgroundAgentsService
+    public let junkCleanerService: JunkCleanerService
 
     public init(
         finderService: FinderVisibilityService = FinderVisibilityService(),
@@ -74,7 +82,8 @@ public final class AppViewModel: ObservableObject {
         hotkeyService: GlobalHotkeyService = GlobalHotkeyService(),
         exportImportService: ExportImportService = ExportImportService(),
         uninstallerService: AppUninstallerService = AppUninstallerService(),
-        backgroundAgentsService: BackgroundAgentsService = BackgroundAgentsService()
+        backgroundAgentsService: BackgroundAgentsService = BackgroundAgentsService(),
+        junkCleanerService: JunkCleanerService = JunkCleanerService()
     ) {
         self.finderService = finderService
         self.itemService = itemService
@@ -88,6 +97,7 @@ public final class AppViewModel: ObservableObject {
         self.exportImportService = exportImportService
         self.uninstallerService = uninstallerService
         self.backgroundAgentsService = backgroundAgentsService
+        self.junkCleanerService = junkCleanerService
 
         var loadedSettings = settingsStore.load()
         var initialURL = URL(fileURLWithPath: loadedSettings.defaultScanDirectoryPath)
@@ -1057,6 +1067,232 @@ public final class AppViewModel: ObservableObject {
                 ))
                 self.showBanner(error.localizedDescription, isError: true)
             }
+        }
+    }
+
+    // MARK: - Dropped App & System Plugins
+
+    public func inspectDroppedApp(at url: URL) -> String? {
+        guard url.pathExtension.lowercased() == "app" else {
+            showBanner("Drop an .app bundle to inspect and uninstall it.", isError: true)
+            return nil
+        }
+        let cleanPath = url.standardizedFileURL.path
+        if let existing = installedApps.first(where: { $0.id == cleanPath }) {
+            if !existing.hasScannedLeftovers {
+                scanLeftovers(for: existing.id)
+            }
+            return existing.id
+        }
+        guard let info = uninstallerService.buildAppInfo(at: url) else {
+            showBanner("Could not read application bundle at '\(url.lastPathComponent)'.", isError: true)
+            return nil
+        }
+        installedApps.insert(info, at: 0)
+        scanLeftovers(for: info.id)
+        return info.id
+    }
+
+    public func scanSystemPlugins() {
+        guard !isScanningPlugins else { return }
+        isScanningPlugins = true
+        let service = uninstallerService
+        Task { [weak self] in
+            let plugins = await Task.detached(priority: .userInitiated) {
+                service.scanSystemPlugins()
+            }.value
+            guard let self else { return }
+            self.systemPlugins = plugins
+            self.isScanningPlugins = false
+        }
+    }
+
+    public func requestRemoveSystemPlugin(_ plugin: SystemPluginItem) {
+        let adminNote = plugin.requiresElevatedPermissions ? " Administrator authorization will be requested." : ""
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Remove \(plugin.name)?",
+            message: "This will move '\(plugin.url.lastPathComponent)' to the Trash.\(adminNote)",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performRemoveSystemPlugin(plugin)
+            }
+        )
+    }
+
+    private func performRemoveSystemPlugin(_ plugin: SystemPluginItem) {
+        let service = uninstallerService
+        isPerformingOperation = true
+        operationProgressText = "Removing \(plugin.name)..."
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.removeSystemPlugin(plugin)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let summary = result.failures.isEmpty
+                ? "Removed plugin '\(plugin.name)'"
+                : "Failed to remove '\(plugin.name)'"
+            self.recordActivity(ActivityRecord(
+                operationType: .removePlugin,
+                summary: summary,
+                targetPaths: [plugin.url.path],
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+            if result.failures.isEmpty {
+                self.systemPlugins.removeAll { $0.id == plugin.id }
+            }
+            self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    // MARK: - Junk & Large Files
+
+    public func scanJunk() {
+        guard !isScanningJunk else { return }
+        isScanningJunk = true
+        let service = junkCleanerService
+        Task { [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                service.scanJunk()
+            }.value
+            guard let self else { return }
+            self.junkItems = items
+            self.isScanningJunk = false
+        }
+    }
+
+    public func toggleJunkItem(id: UUID) {
+        guard let idx = junkItems.firstIndex(where: { $0.id == id }) else { return }
+        junkItems[idx].isSelected.toggle()
+    }
+
+    public func setAllJunkSelected(_ selected: Bool) {
+        for idx in junkItems.indices {
+            if !selected || junkItems[idx].category != .trash {
+                junkItems[idx].isSelected = selected
+            }
+        }
+    }
+
+    public func requestCleanJunk() {
+        let selected = junkItems.filter(\.isSelected)
+        guard !selected.isEmpty else {
+            showBanner("Select at least one junk item to clean.", isError: true)
+            return
+        }
+        let bytes = selected.reduce(0) { $0 + $1.size }
+        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        let includesTrash = selected.contains { $0.category == .trash }
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Clean \(selected.count) Junk Item(s)?",
+            message: "This will clean \(sizeText) of caches/logs\(includesTrash ? " and permanently empty selected Trash items" : " by moving them to Trash").",
+            confirmButtonTitle: "Clean Junk",
+            isDestructiveStyle: includesTrash,
+            onConfirm: { [weak self] in
+                self?.performCleanJunk(selected)
+            }
+        )
+    }
+
+    private func performCleanJunk(_ items: [JunkItem]) {
+        let service = junkCleanerService
+        isPerformingOperation = true
+        operationProgressText = "Cleaning \(items.count) junk item(s)..."
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.cleanJunk(items)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            let summary = result.failures.isEmpty
+                ? "Cleaned \(result.trashedPaths.count) junk item(s) (\(sizeText) freed)"
+                : "Cleaned \(result.trashedPaths.count) item(s), \(result.failures.count) failed"
+            self.recordActivity(ActivityRecord(
+                operationType: .cleanJunk,
+                summary: summary,
+                targetPaths: result.trashedPaths,
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+            let cleanedSet = Set(result.trashedPaths)
+            self.junkItems.removeAll { cleanedSet.contains($0.url.path) }
+            self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    public func scanLargeFiles(minimumMB: Int64 = 100) {
+        guard !isScanningLargeFiles else { return }
+        isScanningLargeFiles = true
+        let targetURL = largeFilesScanURL
+        let minBytes = minimumMB * 1024 * 1024
+        let service = junkCleanerService
+        Task { [weak self] in
+            let items = await Task.detached(priority: .userInitiated) {
+                service.scanLargeFiles(in: targetURL, minimumBytes: minBytes, includeInstallers: true)
+            }.value
+            guard let self else { return }
+            self.largeFiles = items
+            self.isScanningLargeFiles = false
+        }
+    }
+
+    public func toggleLargeFile(id: UUID) {
+        guard let idx = largeFiles.firstIndex(where: { $0.id == id }) else { return }
+        largeFiles[idx].isSelected.toggle()
+    }
+
+    public func requestRemoveLargeFiles() {
+        let selected = largeFiles.filter(\.isSelected)
+        guard !selected.isEmpty else {
+            showBanner("Select at least one large file or installer to remove.", isError: true)
+            return
+        }
+        let bytes = selected.reduce(0) { $0 + $1.size }
+        let sizeText = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Move \(selected.count) Large File(s) to Trash?",
+            message: "This will move \(selected.count) selected file(s) (\(sizeText)) to the Trash.",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performRemoveLargeFiles(selected)
+            }
+        )
+    }
+
+    private func performRemoveLargeFiles(_ items: [LargeFileItem]) {
+        let service = junkCleanerService
+        isPerformingOperation = true
+        operationProgressText = "Moving \(items.count) file(s) to Trash..."
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                service.removeLargeFiles(items)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            let summary = result.failures.isEmpty
+                ? "Moved \(result.trashedPaths.count) large file(s) to Trash (\(sizeText) freed)"
+                : "Removed \(result.trashedPaths.count) file(s), \(result.failures.count) failed"
+            self.recordActivity(ActivityRecord(
+                operationType: .removeLargeFiles,
+                summary: summary,
+                targetPaths: result.trashedPaths,
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+            let removedSet = Set(result.trashedPaths)
+            self.largeFiles.removeAll { removedSet.contains($0.url.path) }
+            self.showBanner(summary, isError: !result.failures.isEmpty)
         }
     }
 }
