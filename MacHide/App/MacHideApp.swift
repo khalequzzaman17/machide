@@ -115,6 +115,10 @@ struct MacHideApp: App {
                 Text("Disk Free: \(freeDisk) • RAM: \(usedRAM)/\(totalRAM)")
             }
 
+            if let batt = appViewModel.batteryHealth {
+                Text("Battery: \(batt.currentChargePercent)% • Health: \(batt.maxCapacityPercent)% (\(batt.cycleCount) cycles)")
+            }
+
             Button("Refresh Health Stats") {
                 appViewModel.refreshHealthSnapshot()
             }

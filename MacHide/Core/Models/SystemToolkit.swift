@@ -209,3 +209,51 @@ public struct SmartScanReport: Sendable {
         self.scannedAt = scannedAt
     }
 }
+
+/// An installed Homebrew formula or cask package.
+public struct HomebrewPackageItem: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let name: String
+    public let installedVersion: String
+    public let latestVersion: String?
+    public let isCask: Bool
+    public let isOutdated: Bool
+
+    public init(
+        name: String,
+        installedVersion: String,
+        latestVersion: String? = nil,
+        isCask: Bool,
+        isOutdated: Bool
+    ) {
+        self.id = "\(isCask ? "cask" : "formula"):\(name)"
+        self.name = name
+        self.installedVersion = installedVersion
+        self.latestVersion = latestVersion
+        self.isCask = isCask
+        self.isOutdated = isOutdated
+    }
+}
+
+/// Battery health snapshot from macOS IOKit (`AppleSmartBattery`).
+public struct BatteryHealthInfo: Sendable {
+    public let cycleCount: Int
+    public let maxCapacityPercent: Int
+    public let currentChargePercent: Int
+    public let isCharging: Bool
+    public let condition: String
+
+    public init(
+        cycleCount: Int,
+        maxCapacityPercent: Int,
+        currentChargePercent: Int,
+        isCharging: Bool,
+        condition: String
+    ) {
+        self.cycleCount = cycleCount
+        self.maxCapacityPercent = maxCapacityPercent
+        self.currentChargePercent = currentChargePercent
+        self.isCharging = isCharging
+        self.condition = condition
+    }
+}

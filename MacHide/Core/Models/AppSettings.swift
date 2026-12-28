@@ -12,6 +12,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var launchAtLogin: Bool
     public var enableGlobalHotkey: Bool
     public var maxHistoryEntries: Int
+    public var autoCleanOldTrashDays: Int
+    public var autoCleanOldInstallersDays: Int
 
     public static var defaultProtectedDirectories: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -43,7 +45,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
             autoArrangeFinderIconsByName: true,
             launchAtLogin: false,
             enableGlobalHotkey: true,
-            maxHistoryEntries: 500
+            maxHistoryEntries: 500,
+            autoCleanOldTrashDays: 0,
+            autoCleanOldInstallersDays: 0
         )
     }
 
@@ -57,7 +61,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         autoArrangeFinderIconsByName: Bool = true,
         launchAtLogin: Bool,
         enableGlobalHotkey: Bool = true,
-        maxHistoryEntries: Int
+        maxHistoryEntries: Int,
+        autoCleanOldTrashDays: Int = 0,
+        autoCleanOldInstallersDays: Int = 0
     ) {
         self.defaultScanDirectoryPath = defaultScanDirectoryPath
         self.confirmBeforeBulkOperations = confirmBeforeBulkOperations
@@ -69,6 +75,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.launchAtLogin = launchAtLogin
         self.enableGlobalHotkey = enableGlobalHotkey
         self.maxHistoryEntries = maxHistoryEntries
+        self.autoCleanOldTrashDays = autoCleanOldTrashDays
+        self.autoCleanOldInstallersDays = autoCleanOldInstallersDays
     }
 
     public init(from decoder: Decoder) throws {
@@ -84,6 +92,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? defaults.launchAtLogin
         enableGlobalHotkey = try container.decodeIfPresent(Bool.self, forKey: .enableGlobalHotkey) ?? defaults.enableGlobalHotkey
         maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? defaults.maxHistoryEntries
+        autoCleanOldTrashDays = try container.decodeIfPresent(Int.self, forKey: .autoCleanOldTrashDays) ?? defaults.autoCleanOldTrashDays
+        autoCleanOldInstallersDays = try container.decodeIfPresent(Int.self, forKey: .autoCleanOldInstallersDays) ?? defaults.autoCleanOldInstallersDays
     }
 }
 

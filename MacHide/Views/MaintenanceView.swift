@@ -6,11 +6,13 @@ private final class MaintenanceUIState: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
         case maintenance = "macOS Maintenance"
         case extensions = "Browser & IDE Extensions"
+        case homebrew = "Homebrew Packages"
         var id: String { rawValue }
     }
 
     @Published var tab: Tab = .maintenance
     @Published var hostFilter: String = "All"
+    @Published var brewSearch: String = ""
 }
 
 struct MaintenanceView: View {
@@ -45,8 +47,10 @@ struct MaintenanceView: View {
 
             if uiState.tab == .maintenance {
                 maintenancePane
-            } else {
+            } else if uiState.tab == .extensions {
                 extensionsPane
+            } else {
+                homebrewPane
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -194,6 +198,120 @@ struct MaintenanceView: View {
         .onAppear {
             if viewModel.browserExtensions.isEmpty {
                 viewModel.scanExtensions()
+            }
+        }
+    }
+
+    private var filteredBrewPackages: [HomebrewPackageItem] {
+        let q = uiState.brewSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return viewModel.homebrewPackages }
+        return viewModel.homebrewPackages.filter { $0.name.lowercased().contains(q) }
+    }
+
+    private var homebrewPane: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Homebrew Formulae & Casks")
+                        .font(.title2.weight(.bold))
+                    Text("\(filteredBrewPackages.count) installed package(s)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+
+                TextField("Search brew packages...", text: $uiState.brewSearch)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 200)
+
+                Button {
+                    viewModel.runBrewCleanup()
+                } label: {
+                    Label("Brew Cleanup", systemImage: "sparkles")
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.isPerformingOperation)
+
+                Button {
+                    viewModel.scanHomebrew()
+                } label: {
+                    Label("Rescan", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isScanningBrew)
+            }
+
+            if viewModel.isScanningBrew && viewModel.homebrewPackages.isEmpty {
+                ProgressView("Querying Homebrew packages...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filteredBrewPackages.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "mug")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.secondary)
+                    Text("No Homebrew packages found")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(filteredBrewPackages) { pkg in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 8) {
+                                Text(pkg.name)
+                                    .font(.body.weight(.medium))
+                                Text(pkg.isCask ? "Cask" : "Formula")
+                                    .font(.caption2)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background((pkg.isCask ? Color.purple : Color.blue).opacity(0.16), in: Capsule())
+                                    .foregroundStyle(pkg.isCask ? .purple : .blue)
+                                if pkg.isOutdated {
+                                    Text("Update: \(pkg.latestVersion ?? "available")")
+                                        .font(.caption2.weight(.semibold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.orange.opacity(0.2), in: Capsule())
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            Text("Installed: \(pkg.installedVersion)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        if pkg.isOutdated {
+                            Button("Upgrade") {
+                                viewModel.upgradeBrewPackage(pkg)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .tint(.orange)
+                            .disabled(viewModel.isPerformingOperation)
+                        }
+
+                        Button {
+                            viewModel.requestUninstallBrewPackage(pkg)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .tint(.red)
+                        .disabled(viewModel.isPerformingOperation)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(24)
+        .onAppear {
+            if viewModel.homebrewPackages.isEmpty {
+                viewModel.scanHomebrew()
             }
         }
     }

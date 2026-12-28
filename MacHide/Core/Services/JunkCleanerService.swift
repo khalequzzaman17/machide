@@ -322,4 +322,60 @@ public final class JunkCleanerService: @unchecked Sendable {
             oldInstallers: installers
         )
     }
+
+    /// Cleans items inside `directoryURL` whose modification date is older than `days`.
+    public func cleanItemsOlderThan(
+        days: Int,
+        in directoryURL: URL,
+        extensions: Set<String>? = nil,
+        permanentlyDelete: Bool = false
+    ) -> AppUninstallResult {
+        guard days > 0 else {
+            return AppUninstallResult(appName: "Auto-Clean", trashedPaths: [], failures: [], bytesFreed: 0, terminatedRunningApp: false)
+        }
+        let fm = FileManager.default
+        let cutoff = Date().addingTimeInterval(-Double(days) * 24 * 60 * 60)
+        guard let contents = try? fm.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: []
+        ) else {
+            return AppUninstallResult(appName: "Auto-Clean", trashedPaths: [], failures: [], bytesFreed: 0, terminatedRunningApp: false)
+        }
+
+        var cleaned: [String] = []
+        var failures: [(path: String, reason: String)] = []
+        var bytesFreed: Int64 = 0
+
+        for child in contents where child.lastPathComponent != ".DS_Store" {
+            if let extensions {
+                let ext = child.pathExtension.lowercased()
+                guard extensions.contains(ext) else { continue }
+            }
+            let values = try? child.resourceValues(forKeys: [.contentModificationDateKey])
+            guard let modDate = values?.contentModificationDate, modDate < cutoff else {
+                continue
+            }
+            let size = sizeCalculator.directorySize(at: child)
+            do {
+                if permanentlyDelete {
+                    try fm.removeItem(at: child)
+                } else {
+                    try fm.trashItem(at: child, resultingItemURL: nil)
+                }
+                cleaned.append(child.path)
+                bytesFreed += size
+            } catch {
+                failures.append((path: child.path, reason: error.localizedDescription))
+            }
+        }
+
+        return AppUninstallResult(
+            appName: "Auto-Clean",
+            trashedPaths: cleaned,
+            failures: failures,
+            bytesFreed: bytesFreed,
+            terminatedRunningApp: false
+        )
+    }
 }

@@ -46,7 +46,9 @@ public final class AppViewModel: ObservableObject {
     @Published public var browserExtensions: [BrowserExtensionItem] = []
     @Published public var spaceLensEntries: [SpaceLensEntry] = []
     @Published public var smartScanReport: SmartScanReport?
+    @Published public var homebrewPackages: [HomebrewPackageItem] = []
     @Published public var healthSnapshot: SystemHealthSnapshot?
+    @Published public var batteryHealth: BatteryHealthInfo?
     @Published public var largeFilesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
     @Published public var duplicatesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
     @Published public var spaceLensURL: URL = FileManager.default.homeDirectoryForCurrentUser
@@ -61,6 +63,7 @@ public final class AppViewModel: ObservableObject {
     @Published public var isScanningExtensions: Bool = false
     @Published public var isScanningSpaceLens: Bool = false
     @Published public var isRunningSmartScan: Bool = false
+    @Published public var isScanningBrew: Bool = false
     @Published public var isPerformingOperation: Bool = false
     @Published public var operationProgressText: String?
     @Published public var statusBannerMessage: String?
@@ -137,6 +140,7 @@ public final class AppViewModel: ObservableObject {
         startFolderWatchers()
         syncGlobalHotkey()
         refreshHealthSnapshot()
+        runAutoCleanIfEnabled()
     }
 
     public func syncGlobalHotkey() {
@@ -1397,10 +1401,11 @@ public final class AppViewModel: ObservableObject {
     public func refreshHealthSnapshot() {
         let service = systemToolkitService
         Task { [weak self] in
-            let snap = await Task.detached(priority: .utility) {
-                service.captureHealthSnapshot()
+            let (snap, batt) = await Task.detached(priority: .utility) {
+                (service.captureHealthSnapshot(), service.readBatteryHealth())
             }.value
             self?.healthSnapshot = snap
+            self?.batteryHealth = batt
         }
     }
 
@@ -1633,6 +1638,143 @@ public final class AppViewModel: ObservableObject {
             self.smartScanReport = nil
             self.runSmartScan()
             self.showBanner(summary, isError: !failures.isEmpty)
+        }
+    }
+
+    // MARK: - Homebrew & Auto-Clean
+
+    public func scanHomebrew() {
+        guard !isScanningBrew else { return }
+        isScanningBrew = true
+        let service = systemToolkitService
+        Task { [weak self] in
+            let packages = await Task.detached(priority: .userInitiated) {
+                service.scanHomebrewPackages()
+            }.value
+            guard let self else { return }
+            self.homebrewPackages = packages
+            self.isScanningBrew = false
+        }
+    }
+
+    public func upgradeBrewPackage(_ pkg: HomebrewPackageItem) {
+        let service = systemToolkitService
+        isPerformingOperation = true
+        operationProgressText = "Upgrading \(pkg.name)..."
+        Task { [weak self] in
+            let res = await Task.detached(priority: .userInitiated) {
+                service.upgradeHomebrewPackage(pkg)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.recordActivity(ActivityRecord(
+                operationType: .homebrewOperation,
+                summary: res.message,
+                targetPaths: [pkg.name],
+                outcome: res.succeeded ? .succeeded : .failed,
+                errorDetails: res.succeeded ? [] : [res.message]
+            ))
+            if res.succeeded { self.scanHomebrew() }
+            self.showBanner(res.message, isError: !res.succeeded)
+        }
+    }
+
+    public func requestUninstallBrewPackage(_ pkg: HomebrewPackageItem) {
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Uninstall Homebrew \(pkg.isCask ? "Cask" : "Formula") '\(pkg.name)'?",
+            message: "This will run 'brew uninstall \(pkg.isCask ? "--cask " : "")\(pkg.name)'.",
+            confirmButtonTitle: "Uninstall",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performUninstallBrewPackage(pkg)
+            }
+        )
+    }
+
+    private func performUninstallBrewPackage(_ pkg: HomebrewPackageItem) {
+        let service = systemToolkitService
+        isPerformingOperation = true
+        operationProgressText = "Uninstalling \(pkg.name)..."
+        Task { [weak self] in
+            let res = await Task.detached(priority: .userInitiated) {
+                service.uninstallHomebrewPackage(pkg)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.recordActivity(ActivityRecord(
+                operationType: .homebrewOperation,
+                summary: res.message,
+                targetPaths: [pkg.name],
+                outcome: res.succeeded ? .succeeded : .failed,
+                errorDetails: res.succeeded ? [] : [res.message]
+            ))
+            if res.succeeded {
+                self.homebrewPackages.removeAll { $0.id == pkg.id }
+            }
+            self.showBanner(res.message, isError: !res.succeeded)
+        }
+    }
+
+    public func runBrewCleanup() {
+        let service = systemToolkitService
+        isPerformingOperation = true
+        operationProgressText = "Running Homebrew cleanup..."
+        Task { [weak self] in
+            let res = await Task.detached(priority: .userInitiated) {
+                service.runHomebrewCleanup()
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.recordActivity(ActivityRecord(
+                operationType: .homebrewOperation,
+                summary: res.message,
+                targetPaths: ["brew cleanup"],
+                outcome: res.succeeded ? .succeeded : .failed
+            ))
+            self.showBanner(res.message, isError: !res.succeeded)
+        }
+    }
+
+    public func runAutoCleanIfEnabled() {
+        let trashDays = settings.autoCleanOldTrashDays
+        let installerDays = settings.autoCleanOldInstallersDays
+        guard trashDays > 0 || installerDays > 0 else { return }
+
+        let service = junkCleanerService
+        Task { [weak self] in
+            let (trashedCount, freedBytes) = await Task.detached(priority: .utility) {
+                let home = FileManager.default.homeDirectoryForCurrentUser
+                var count = 0
+                var freed: Int64 = 0
+                if trashDays > 0 {
+                    let r = service.cleanItemsOlderThan(days: trashDays, in: home.appendingPathComponent(".Trash"), permanentlyDelete: true)
+                    count += r.trashedPaths.count
+                    freed += r.bytesFreed
+                }
+                if installerDays > 0 {
+                    let r = service.cleanItemsOlderThan(
+                        days: installerDays,
+                        in: home.appendingPathComponent("Downloads"),
+                        extensions: JunkCleanerService.installerExtensions,
+                        permanentlyDelete: false
+                    )
+                    count += r.trashedPaths.count
+                    freed += r.bytesFreed
+                }
+                return (count, freed)
+            }.value
+
+            guard let self, trashedCount > 0 else { return }
+            let sizeText = ByteCountFormatter.string(fromByteCount: freedBytes, countStyle: .file)
+            self.recordActivity(ActivityRecord(
+                operationType: .autoClean,
+                summary: "Auto-Clean removed \(trashedCount) old item(s) (\(sizeText) freed)",
+                targetPaths: ["Auto-Clean Schedule"],
+                outcome: .succeeded
+            ))
         }
     }
 }

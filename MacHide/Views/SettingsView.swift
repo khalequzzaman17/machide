@@ -67,6 +67,28 @@ struct SettingsView: View {
                     }
             }
 
+            Section("Auto-Clean Schedule (Runs on Launch)") {
+                Picker("Auto-empty Trash items older than", selection: $viewModel.settings.autoCleanOldTrashDays) {
+                    Text("Off").tag(0)
+                    Text("14 Days").tag(14)
+                    Text("30 Days").tag(30)
+                }
+                .onChange(of: viewModel.settings.autoCleanOldTrashDays) { _ in
+                    viewModel.saveSettings()
+                    viewModel.runAutoCleanIfEnabled()
+                }
+
+                Picker("Auto-trash Downloads installers older than", selection: $viewModel.settings.autoCleanOldInstallersDays) {
+                    Text("Off").tag(0)
+                    Text("14 Days").tag(14)
+                    Text("30 Days").tag(30)
+                }
+                .onChange(of: viewModel.settings.autoCleanOldInstallersDays) { _ in
+                    viewModel.saveSettings()
+                    viewModel.runAutoCleanIfEnabled()
+                }
+            }
+
             Section("Protected Directories") {
                 ForEach(viewModel.settings.protectedDirectories, id: \.self) { path in
                     HStack {

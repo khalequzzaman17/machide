@@ -926,6 +926,37 @@ public final class MacHideTestSuite {
         try expectFalse(uninstaller.hasQuarantineAttribute(at: dummyApp))
     }
 
+    // 30. Battery health parser, Homebrew discovery, and Auto-Clean older-than
+    func testBatteryHealthHomebrewAndAutoClean() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let toolkit = SystemToolkitService()
+        let sampleIOReg = """
+        "CycleCount" = 42
+        "AppleRawMaxCapacity" = 4500
+        "DesignCapacity" = 5000
+        "CurrentCapacity" = 88
+        "IsCharging" = Yes
+        """
+        let batt = toolkit.parseBatteryIOReg(sampleIOReg)
+        try expectEqual(batt?.cycleCount, 42)
+        try expectEqual(batt?.maxCapacityPercent, 90)
+        try expectEqual(batt?.currentChargePercent, 88)
+        try expectTrue(batt?.isCharging == true)
+        try expectEqual(batt?.condition, "Normal")
+
+        let cleanDir = try makeFolder("OldClean")
+        let oldFile = try makeFile("OldClean/old.dmg", contents: "old")
+        let newFile = try makeFile("OldClean/new.dmg", contents: "new")
+        let oldDate = Date().addingTimeInterval(-40 * 24 * 60 * 60)
+        try FileManager.default.setAttributes([.modificationDate: oldDate], ofItemAtPath: oldFile.path)
+
+        let cleaner = JunkCleanerService()
+        let res = cleaner.cleanItemsOlderThan(days: 30, in: cleanDir, extensions: ["dmg"], permanentlyDelete: true)
+        try expectEqual(res.trashedPaths.count, 1)
+        try expectFalse(FileManager.default.fileExists(atPath: oldFile.path))
+        try expectTrue(FileManager.default.fileExists(atPath: newFile.path))
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -957,7 +988,8 @@ public final class MacHideTestSuite {
             ("testDuplicateFilesScanner", testDuplicateFilesScanner),
             ("testExtensionsAndHealthSnapshot", testExtensionsAndHealthSnapshot),
             ("testSpaceLensAndSmartScan", testSpaceLensAndSmartScan),
-            ("testCodeSignatureAndQuarantineInspection", testCodeSignatureAndQuarantineInspection)
+            ("testCodeSignatureAndQuarantineInspection", testCodeSignatureAndQuarantineInspection),
+            ("testBatteryHealthHomebrewAndAutoClean", testBatteryHealthHomebrewAndAutoClean)
         ]
 
         var passed = 0

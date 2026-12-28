@@ -23,6 +23,8 @@ public struct ActivityRecord: Identifiable, Codable, Equatable, Sendable {
         case runMaintenance = "System Maintenance"
         case smartClean = "Smart Scan Clean"
         case clearQuarantine = "Clear Quarantine"
+        case homebrewOperation = "Homebrew Package"
+        case autoClean = "Auto-Clean Schedule"
         case undo = "Undo Operation"
     }
 

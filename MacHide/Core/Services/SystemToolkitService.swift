@@ -207,4 +207,177 @@ public final class SystemToolkitService: @unchecked Sendable {
             return (false, error.localizedDescription)
         }
     }
+
+    // MARK: - Homebrew Formulae & Casks
+
+    public func resolveBrewExecutable() -> String? {
+        for path in ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"] {
+            if FileManager.default.isExecutableFile(atPath: path) {
+                return path
+            }
+        }
+        return nil
+    }
+
+    public func scanHomebrewPackages() -> [HomebrewPackageItem] {
+        guard let brew = resolveBrewExecutable() else { return [] }
+
+        var outdatedFormulae: [String: String] = [:]
+        var outdatedCasks: [String: String] = [:]
+        if let outdatedOut = try? processRunner.run(executablePath: brew, arguments: ["outdated", "--json=v2"]),
+           outdatedOut.succeeded,
+           let data = outdatedOut.stdout.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if let formulae = json["formulae"] as? [[String: Any]] {
+                for item in formulae {
+                    if let name = item["name"] as? String,
+                       let latest = item["current_version"] as? String {
+                        outdatedFormulae[name] = latest
+                    }
+                }
+            }
+            if let casks = json["casks"] as? [[String: Any]] {
+                for item in casks {
+                    if let name = item["name"] as? String,
+                       let latest = item["current_version"] as? String {
+                        outdatedCasks[name] = latest
+                    }
+                }
+            }
+        }
+
+        var packages: [HomebrewPackageItem] = []
+
+        if let formulaOut = try? processRunner.run(executablePath: brew, arguments: ["list", "--formula", "--versions"]),
+           formulaOut.succeeded {
+            for line in formulaOut.stdout.components(separatedBy: .newlines) {
+                let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+                guard let nameSub = parts.first else { continue }
+                let name = String(nameSub)
+                let version = parts.dropFirst().last.map(String.init) ?? "—"
+                let latest = outdatedFormulae[name]
+                packages.append(HomebrewPackageItem(
+                    name: name,
+                    installedVersion: version,
+                    latestVersion: latest,
+                    isCask: false,
+                    isOutdated: latest != nil
+                ))
+            }
+        }
+
+        if let caskOut = try? processRunner.run(executablePath: brew, arguments: ["list", "--cask", "--versions"]),
+           caskOut.succeeded {
+            for line in caskOut.stdout.components(separatedBy: .newlines) {
+                let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+                guard let nameSub = parts.first else { continue }
+                let name = String(nameSub)
+                let version = parts.dropFirst().last.map(String.init) ?? "—"
+                let latest = outdatedCasks[name]
+                packages.append(HomebrewPackageItem(
+                    name: name,
+                    installedVersion: version,
+                    latestVersion: latest,
+                    isCask: true,
+                    isOutdated: latest != nil
+                ))
+            }
+        }
+
+        return packages.sorted {
+            if $0.isOutdated != $1.isOutdated { return $0.isOutdated && !$1.isOutdated }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+
+    public func upgradeHomebrewPackage(_ package: HomebrewPackageItem) -> (succeeded: Bool, message: String) {
+        guard let brew = resolveBrewExecutable() else {
+            return (false, "Homebrew is not installed.")
+        }
+        let args = package.isCask ? ["upgrade", "--cask", package.name] : ["upgrade", package.name]
+        do {
+            let output = try processRunner.run(executablePath: brew, arguments: args)
+            return output.succeeded
+                ? (true, "Upgraded '\(package.name)'.")
+                : (false, output.stderr.isEmpty ? "Upgrade failed (exit \(output.exitCode))." : output.stderr)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    public func uninstallHomebrewPackage(_ package: HomebrewPackageItem) -> (succeeded: Bool, message: String) {
+        guard let brew = resolveBrewExecutable() else {
+            return (false, "Homebrew is not installed.")
+        }
+        let args = package.isCask ? ["uninstall", "--cask", package.name] : ["uninstall", package.name]
+        do {
+            let output = try processRunner.run(executablePath: brew, arguments: args)
+            return output.succeeded
+                ? (true, "Uninstalled '\(package.name)'.")
+                : (false, output.stderr.isEmpty ? "Uninstall failed (exit \(output.exitCode))." : output.stderr)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    public func runHomebrewCleanup() -> (succeeded: Bool, message: String) {
+        guard let brew = resolveBrewExecutable() else {
+            return (false, "Homebrew is not installed.")
+        }
+        do {
+            let output = try processRunner.run(executablePath: brew, arguments: ["cleanup", "--prune=all"])
+            return output.succeeded
+                ? (true, "Homebrew cache cleanup completed.")
+                : (false, output.stderr.isEmpty ? "Cleanup failed (exit \(output.exitCode))." : output.stderr)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
+    // MARK: - Battery Health
+
+    public func readBatteryHealth() -> BatteryHealthInfo? {
+        guard let output = try? processRunner.run(
+            executablePath: "/usr/sbin/ioreg",
+            arguments: ["-r", "-n", "AppleSmartBattery", "-d", "1"]
+        ), output.succeeded, !output.stdout.isEmpty else {
+            return nil
+        }
+
+        return parseBatteryIOReg(output.stdout)
+    }
+
+    public func parseBatteryIOReg(_ text: String) -> BatteryHealthInfo? {
+        func extractInt(_ key: String) -> Int? {
+            let pattern = "\"\(key)\"\\s*=\\s*(\\d+)"
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let range = Range(match.range(at: 1), in: text) else {
+                return nil
+            }
+            return Int(text[range])
+        }
+
+        guard let cycles = extractInt("CycleCount") else { return nil }
+        let rawMax = extractInt("AppleRawMaxCapacity") ?? extractInt("MaxCapacity") ?? 100
+        let design = extractInt("DesignCapacity") ?? 100
+        let maxPct: Int
+        if design > 100 && rawMax > 100 {
+            maxPct = min(100, max(1, Int((Double(rawMax) / Double(design)) * 100.0)))
+        } else {
+            maxPct = min(100, max(1, extractInt("MaxCapacity") ?? 100))
+        }
+
+        let currentCap = extractInt("CurrentCapacity") ?? 100
+        let isCharging = text.contains("\"IsCharging\" = Yes") || text.contains("\"IsCharging\" = true")
+        let condition = maxPct >= 80 ? "Normal" : "Service Recommended"
+
+        return BatteryHealthInfo(
+            cycleCount: cycles,
+            maxCapacityPercent: maxPct,
+            currentChargePercent: min(100, max(0, currentCap)),
+            isCharging: isCharging,
+            condition: condition
+        )
+    }
 }
