@@ -1038,6 +1038,25 @@ public final class MacHideTestSuite {
         try expectEqual(reloaded.totalBytesFreed, 1_048_576)
     }
 
+    // 34. Memory Breakdown & Diagnostic Report Markdown generation
+    func testMemoryBreakdownAndDiagnosticReport() throws {
+        let toolkit = SystemToolkitService()
+        let health = toolkit.captureHealthSnapshot()
+        try expectTrue(health.memoryActiveBytes > 0)
+        try expectTrue(health.memoryWiredBytes > 0)
+
+        let report = toolkit.generateDiagnosticReportMarkdown(
+            health: health,
+            battery: nil,
+            installedAppsCount: 12,
+            backgroundAgentsCount: 4,
+            totalBytesFreed: 2_097_152
+        )
+        try expectTrue(report.contains("# MacHide Diagnostic Report"))
+        try expectTrue(report.contains("Memory Breakdown"))
+        try expectTrue(report.contains("Discovered Apps:** 12"))
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -1073,7 +1092,8 @@ public final class MacHideTestSuite {
             ("testBatteryHealthHomebrewAndAutoClean", testBatteryHealthHomebrewAndAutoClean),
             ("testShredderCaskDetectionAndStorageAlerts", testShredderCaskDetectionAndStorageAlerts),
             ("testFileLockAppBackupAndCPULoad", testFileLockAppBackupAndCPULoad),
-            ("testTotalBytesFreedPersistence", testTotalBytesFreedPersistence)
+            ("testTotalBytesFreedPersistence", testTotalBytesFreedPersistence),
+            ("testMemoryBreakdownAndDiagnosticReport", testMemoryBreakdownAndDiagnosticReport)
         ]
 
         var passed = 0

@@ -102,6 +102,10 @@ public struct SystemHealthSnapshot: Sendable {
     public let diskTotalBytes: Int64
     public let memoryUsedBytes: UInt64
     public let memoryTotalBytes: UInt64
+    public let memoryActiveBytes: UInt64
+    public let memoryWiredBytes: UInt64
+    public let memoryCompressedBytes: UInt64
+    public let memoryFreeBytes: UInt64
     public let cpuLoad1Min: Double
     public let uptimeSeconds: TimeInterval
     public let runningApps: [RunningAppProcess]
@@ -111,6 +115,10 @@ public struct SystemHealthSnapshot: Sendable {
         diskTotalBytes: Int64,
         memoryUsedBytes: UInt64,
         memoryTotalBytes: UInt64,
+        memoryActiveBytes: UInt64 = 0,
+        memoryWiredBytes: UInt64 = 0,
+        memoryCompressedBytes: UInt64 = 0,
+        memoryFreeBytes: UInt64 = 0,
         cpuLoad1Min: Double = 0,
         uptimeSeconds: TimeInterval = 0,
         runningApps: [RunningAppProcess]
@@ -119,6 +127,10 @@ public struct SystemHealthSnapshot: Sendable {
         self.diskTotalBytes = diskTotalBytes
         self.memoryUsedBytes = memoryUsedBytes
         self.memoryTotalBytes = memoryTotalBytes
+        self.memoryActiveBytes = memoryActiveBytes
+        self.memoryWiredBytes = memoryWiredBytes
+        self.memoryCompressedBytes = memoryCompressedBytes
+        self.memoryFreeBytes = memoryFreeBytes
         self.cpuLoad1Min = cpuLoad1Min
         self.uptimeSeconds = uptimeSeconds
         self.runningApps = runningApps

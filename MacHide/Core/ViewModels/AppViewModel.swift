@@ -1954,4 +1954,52 @@ public final class AppViewModel: ObservableObject {
         settings.totalBytesFreed += bytes
         settingsStore.save(settings)
     }
+
+    public func exportDiagnosticReportToDesktop() {
+        let toolkit = systemToolkitService
+        let appsCount = installedApps.count
+        let agentsCount = backgroundAgents.count
+        let freed = settings.totalBytesFreed
+
+        isPerformingOperation = true
+        operationProgressText = "Generating diagnostic report..."
+        Task { [weak self] in
+            let result: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    let health = toolkit.captureHealthSnapshot()
+                    let battery = toolkit.readBatteryHealth()
+                    let markdown = toolkit.generateDiagnosticReportMarkdown(
+                        health: health,
+                        battery: battery,
+                        installedAppsCount: appsCount,
+                        backgroundAgentsCount: agentsCount,
+                        totalBytesFreed: freed
+                    )
+                    let formatter = DateFormatter()
+                    formatter.dateFormat = "yyyyMMdd-HHmmss"
+                    let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+                    let fileURL = desktop.appendingPathComponent("MacHide-Diagnostics-\(formatter.string(from: Date())).md")
+                    try markdown.write(to: fileURL, atomically: true, encoding: .utf8)
+                    return fileURL
+                }
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            switch result {
+            case .success(let url):
+                self.recordActivity(ActivityRecord(
+                    operationType: .exportDiagnostics,
+                    summary: "Exported diagnostic report to \(url.lastPathComponent)",
+                    targetPaths: [url.path],
+                    outcome: .succeeded
+                ))
+                self.showBanner("Saved report to Desktop/\(url.lastPathComponent)", isError: false)
+            case .failure(let error):
+                self.showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
 }

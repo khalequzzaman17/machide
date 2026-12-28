@@ -123,6 +123,12 @@ struct MacHideApp: App {
                 let hrs = Int(health.uptimeSeconds) / 3600
                 let mins = (Int(health.uptimeSeconds) % 3600) / 60
                 Text(String(format: "CPU Load: %.2f • Uptime: %dh %dm", health.cpuLoad1Min, hrs, mins))
+                Menu("Memory Breakdown") {
+                    Text("Active: \(ByteCountFormatter.string(fromByteCount: Int64(health.memoryActiveBytes), countStyle: .memory))")
+                    Text("Wired: \(ByteCountFormatter.string(fromByteCount: Int64(health.memoryWiredBytes), countStyle: .memory))")
+                    Text("Compressed: \(ByteCountFormatter.string(fromByteCount: Int64(health.memoryCompressedBytes), countStyle: .memory))")
+                    Text("Free: \(ByteCountFormatter.string(fromByteCount: Int64(health.memoryFreeBytes), countStyle: .memory))")
+                }
             }
 
             if let batt = appViewModel.batteryHealth {

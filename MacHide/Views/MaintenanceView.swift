@@ -59,12 +59,22 @@ struct MaintenanceView: View {
     private var maintenancePane: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("macOS Maintenance Toolkit")
-                        .font(.title2.weight(.bold))
-                    Text("One-click system maintenance tasks to fix DNS, 'Open With' duplicates, icon caches, and Spotlight.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("macOS Maintenance Toolkit")
+                            .font(.title2.weight(.bold))
+                        Text("One-click system maintenance tasks to fix DNS, 'Open With' duplicates, icon caches, and Spotlight.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        viewModel.exportDiagnosticReportToDesktop()
+                    } label: {
+                        Label("Export Diagnostic Report", systemImage: "doc.text")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(viewModel.isPerformingOperation)
                 }
 
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {

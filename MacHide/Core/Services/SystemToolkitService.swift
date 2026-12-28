@@ -25,7 +25,7 @@ public final class SystemToolkitService: @unchecked Sendable {
         let totalBytes = Int64(values?.volumeTotalCapacity ?? 0)
 
         let totalMem = ProcessInfo.processInfo.physicalMemory
-        let usedMem = readUsedMemoryBytes()
+        let mem = readMemoryBreakdown(totalMem: totalMem)
         var loadAvg: [Double] = [0]
         _ = getloadavg(&loadAvg, 1)
         let uptime = ProcessInfo.processInfo.systemUptime
@@ -41,8 +41,12 @@ public final class SystemToolkitService: @unchecked Sendable {
         return SystemHealthSnapshot(
             diskFreeBytes: freeBytes,
             diskTotalBytes: totalBytes,
-            memoryUsedBytes: usedMem,
+            memoryUsedBytes: mem.used,
             memoryTotalBytes: totalMem,
+            memoryActiveBytes: mem.active,
+            memoryWiredBytes: mem.wired,
+            memoryCompressedBytes: mem.compressed,
+            memoryFreeBytes: mem.free,
             cpuLoad1Min: loadAvg[0],
             uptimeSeconds: uptime,
             runningApps: runningApps
@@ -56,7 +60,7 @@ public final class SystemToolkitService: @unchecked Sendable {
         return app.forceTerminate()
     }
 
-    private func readUsedMemoryBytes() -> UInt64 {
+    private func readMemoryBreakdown(totalMem: UInt64) -> (used: UInt64, active: UInt64, wired: UInt64, compressed: UInt64, free: UInt64) {
         var vmStats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &vmStats) {
@@ -64,12 +68,14 @@ public final class SystemToolkitService: @unchecked Sendable {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return 0 }
+        guard result == KERN_SUCCESS else { return (0, 0, 0, 0, totalMem) }
         let pageSize = UInt64(vm_kernel_page_size)
         let active = UInt64(vmStats.active_count) * pageSize
         let wired = UInt64(vmStats.wire_count) * pageSize
         let compressed = UInt64(vmStats.compressor_page_count) * pageSize
-        return active + wired + compressed
+        let used = active + wired + compressed
+        let free = totalMem > used ? totalMem - used : 0
+        return (used, active, wired, compressed, free)
     }
 
     // MARK: - Browser & Editor Extensions
@@ -411,6 +417,59 @@ public final class SystemToolkitService: @unchecked Sendable {
         }
 
         return warnings
+    }
+
+    // MARK: - Diagnostic Report Export
+
+    public func generateDiagnosticReportMarkdown(
+        health: SystemHealthSnapshot,
+        battery: BatteryHealthInfo?,
+        installedAppsCount: Int,
+        backgroundAgentsCount: Int,
+        totalBytesFreed: Int64
+    ) -> String {
+        let fmtBytes: (Int64) -> String = { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+        let fmtMem: (UInt64) -> String = { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .memory) }
+        let hrs = Int(health.uptimeSeconds) / 3600
+        let mins = (Int(health.uptimeSeconds) % 3600) / 60
+
+        var lines: [String] = [
+            "# MacHide Diagnostic Report",
+            "",
+            "- **Generated:** \(ISO8601DateFormatter().string(from: Date()))",
+            "- **macOS Version:** \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "- **Uptime:** \(hrs)h \(mins)m",
+            "- **CPU Load (1m):** \(String(format: "%.2f", health.cpuLoad1Min))",
+            "",
+            "## Storage & Cleanup",
+            "- **Disk Free:** \(fmtBytes(health.diskFreeBytes)) / \(fmtBytes(health.diskTotalBytes))",
+            "- **Lifetime Space Freed by MacHide:** \(fmtBytes(totalBytesFreed))",
+            "",
+            "## Memory Breakdown",
+            "- **Total RAM:** \(fmtMem(health.memoryTotalBytes))",
+            "- **Used:** \(fmtMem(health.memoryUsedBytes)) (Active: \(fmtMem(health.memoryActiveBytes)), Wired: \(fmtMem(health.memoryWiredBytes)), Compressed: \(fmtMem(health.memoryCompressedBytes)))",
+            "- **Free / Available:** \(fmtMem(health.memoryFreeBytes))",
+            ""
+        ]
+
+        if let battery {
+            lines.append(contentsOf: [
+                "## Battery Health",
+                "- **Charge:** \(battery.currentChargePercent)% (\(battery.isCharging ? "Charging" : "On Battery"))",
+                "- **Max Capacity:** \(battery.maxCapacityPercent)% (\(battery.condition))",
+                "- **Cycle Count:** \(battery.cycleCount)",
+                ""
+            ])
+        }
+
+        lines.append(contentsOf: [
+            "## System Inventory",
+            "- **Discovered Apps:** \(installedAppsCount)",
+            "- **Background Agents/Daemons:** \(backgroundAgentsCount)",
+            "- **Active GUI Apps:** \(health.runningApps.count)"
+        ])
+
+        return lines.joined(separator: "\n")
     }
 
     public func postStorageNotification(title: String, body: String) {

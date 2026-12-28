@@ -29,6 +29,7 @@ public struct ActivityRecord: Identifiable, Codable, Equatable, Sendable {
         case lockItem = "Lock Item"
         case unlockItem = "Unlock Item"
         case backupAppSettings = "Backup App Settings"
+        case exportDiagnostics = "Export Diagnostic Report"
         case undo = "Undo Operation"
     }
 
