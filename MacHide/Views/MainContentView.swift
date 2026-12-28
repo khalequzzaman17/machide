@@ -134,6 +134,123 @@ struct MainContentView: View {
                 secondaryButton: .cancel()
             )
         }
+        .sheet(isPresented: $viewModel.showCommandPalette) {
+            CommandPaletteSheet(viewModel: viewModel)
+        }
+    }
+}
+
+private final class CommandPaletteState: ObservableObject {
+    @Published var query: String = ""
+}
+
+private struct CommandPaletteAction: Identifiable {
+    let id = UUID()
+    let title: String
+    let subtitle: String
+    let systemImage: String
+    let run: @MainActor () -> Void
+}
+
+private struct CommandPaletteSheet: View {
+    @ObservedObject var viewModel: AppViewModel
+    @StateObject private var state = CommandPaletteState()
+    @Environment(\.dismiss) private var dismiss
+
+    private var actions: [CommandPaletteAction] {
+        var list: [CommandPaletteAction] = SidebarItem.allCases.map { item in
+            CommandPaletteAction(
+                title: "Go to \(item.rawValue)",
+                subtitle: "Navigate to \(item.rawValue)",
+                systemImage: item.systemImage,
+                run: { viewModel.selectedSidebarItem = item }
+            )
+        }
+        list.append(contentsOf: [
+            CommandPaletteAction(
+                title: "Run Smart Scan",
+                subtitle: "Scan Junk, Orphaned Leftovers, and Downloads Installers",
+                systemImage: "sparkles",
+                run: {
+                    viewModel.selectedSidebarItem = .dashboard
+                    viewModel.runSmartScan()
+                }
+            ),
+            CommandPaletteAction(
+                title: "Arrange Finder Icons by Name",
+                subtitle: "Organize open Finder Icon View windows serially",
+                systemImage: "square.grid.3x3",
+                run: { viewModel.arrangeFinderIconsManually() }
+            ),
+            CommandPaletteAction(
+                title: "Toggle Global Finder Visibility",
+                subtitle: "Switch AppleShowAllFiles ON/OFF",
+                systemImage: "eye.fill",
+                run: { viewModel.setGlobalFinderVisibility(!viewModel.finderShowAllFiles) }
+            ),
+            CommandPaletteAction(
+                title: "Refresh Finder",
+                subtitle: "Restart Finder to apply visibility changes",
+                systemImage: "arrow.triangle.2.circlepath",
+                run: { viewModel.refreshFinderManually() }
+            ),
+            CommandPaletteAction(
+                title: "Scan Installed Apps",
+                subtitle: "Discover apps for uninstallation",
+                systemImage: "trash.slash.fill",
+                run: {
+                    viewModel.selectedSidebarItem = .appUninstaller
+                    viewModel.scanInstalledApps()
+                }
+            )
+        ])
+        let q = state.query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return list }
+        return list.filter { $0.title.lowercased().contains(q) || $0.subtitle.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("Type a command or section...", text: $state.query)
+                    .textFieldStyle(.plain)
+                    .font(.title3)
+                Button("Esc") { dismiss() }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+            .padding(14)
+
+            Divider()
+
+            List(actions) { action in
+                Button {
+                    action.run()
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: action.systemImage)
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 22)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(action.title)
+                                .font(.body.weight(.medium))
+                            Text(action.subtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 4)
+            }
+            .listStyle(.inset)
+        }
+        .frame(width: 520, height: 380)
     }
 }
 

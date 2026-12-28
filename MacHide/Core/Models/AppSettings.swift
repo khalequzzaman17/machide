@@ -17,6 +17,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var enableStorageAlerts: Bool
     public var lowDiskAlertThresholdGB: Int
     public var largeTrashAlertThresholdGB: Int
+    public var totalBytesFreed: Int64
 
     public static var defaultProtectedDirectories: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -53,7 +54,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
             autoCleanOldInstallersDays: 0,
             enableStorageAlerts: true,
             lowDiskAlertThresholdGB: 10,
-            largeTrashAlertThresholdGB: 5
+            largeTrashAlertThresholdGB: 5,
+            totalBytesFreed: 0
         )
     }
 
@@ -72,7 +74,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         autoCleanOldInstallersDays: Int = 0,
         enableStorageAlerts: Bool = true,
         lowDiskAlertThresholdGB: Int = 10,
-        largeTrashAlertThresholdGB: Int = 5
+        largeTrashAlertThresholdGB: Int = 5,
+        totalBytesFreed: Int64 = 0
     ) {
         self.defaultScanDirectoryPath = defaultScanDirectoryPath
         self.confirmBeforeBulkOperations = confirmBeforeBulkOperations
@@ -89,6 +92,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.enableStorageAlerts = enableStorageAlerts
         self.lowDiskAlertThresholdGB = lowDiskAlertThresholdGB
         self.largeTrashAlertThresholdGB = largeTrashAlertThresholdGB
+        self.totalBytesFreed = totalBytesFreed
     }
 
     public init(from decoder: Decoder) throws {
@@ -109,6 +113,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         enableStorageAlerts = try container.decodeIfPresent(Bool.self, forKey: .enableStorageAlerts) ?? defaults.enableStorageAlerts
         lowDiskAlertThresholdGB = try container.decodeIfPresent(Int.self, forKey: .lowDiskAlertThresholdGB) ?? defaults.lowDiskAlertThresholdGB
         largeTrashAlertThresholdGB = try container.decodeIfPresent(Int.self, forKey: .largeTrashAlertThresholdGB) ?? defaults.largeTrashAlertThresholdGB
+        totalBytesFreed = try container.decodeIfPresent(Int64.self, forKey: .totalBytesFreed) ?? defaults.totalBytesFreed
     }
 }
 

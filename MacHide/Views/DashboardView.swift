@@ -62,6 +62,13 @@ struct DashboardView: View {
                         systemImage: viewModel.finderShowAllFiles ? "eye.fill" : "eye.slash.fill",
                         accentColor: viewModel.finderShowAllFiles ? .cyan : .indigo
                     )
+                    StatCardView(
+                        title: "Space Freed",
+                        value: ByteCountFormatter.string(fromByteCount: viewModel.settings.totalBytesFreed, countStyle: .file),
+                        subtitle: "Lifetime cleaned by MacHide",
+                        systemImage: "sparkles",
+                        accentColor: .mint
+                    )
                 }
 
                 globalFinderCard

@@ -1022,6 +1022,22 @@ public final class MacHideTestSuite {
         try expectTrue(snap.uptimeSeconds > 0)
     }
 
+    // 33. Total Space Freed persistence in SettingsStore
+    func testTotalBytesFreedPersistence() throws {
+        let suiteName = "com.machide.tests.freed.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = SettingsStore(userDefaults: defaults)
+        var settings = store.load()
+        try expectEqual(settings.totalBytesFreed, 0)
+        settings.totalBytesFreed += 1_048_576
+        store.save(settings)
+
+        let reloaded = store.load()
+        try expectEqual(reloaded.totalBytesFreed, 1_048_576)
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -1056,7 +1072,8 @@ public final class MacHideTestSuite {
             ("testCodeSignatureAndQuarantineInspection", testCodeSignatureAndQuarantineInspection),
             ("testBatteryHealthHomebrewAndAutoClean", testBatteryHealthHomebrewAndAutoClean),
             ("testShredderCaskDetectionAndStorageAlerts", testShredderCaskDetectionAndStorageAlerts),
-            ("testFileLockAppBackupAndCPULoad", testFileLockAppBackupAndCPULoad)
+            ("testFileLockAppBackupAndCPULoad", testFileLockAppBackupAndCPULoad),
+            ("testTotalBytesFreedPersistence", testTotalBytesFreedPersistence)
         ]
 
         var passed = 0

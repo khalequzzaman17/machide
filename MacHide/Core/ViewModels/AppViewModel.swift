@@ -72,6 +72,7 @@ public final class AppViewModel: ObservableObject {
     @Published public var statusBannerMessage: String?
     @Published public var statusBannerIsError: Bool = false
     @Published public var pendingConfirmation: PendingOperationConfirmation?
+    @Published public var showCommandPalette: Bool = false
 
     public let finderService: FinderVisibilityService
     public let itemService: ItemVisibilityService
@@ -886,6 +887,7 @@ public final class AppViewModel: ObservableObject {
             self.operationProgressText = nil
 
             let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            self.addBytesFreed(result.bytesFreed)
             let verb = isReset ? "Reset" : "Uninstalled"
             let summary = result.failures.isEmpty
                 ? "\(verb) \(app.name) (\(result.trashedPaths.count) item(s) moved to Trash, \(sizeText) freed)"
@@ -982,6 +984,7 @@ public final class AppViewModel: ObservableObject {
             self.operationProgressText = nil
 
             let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            self.addBytesFreed(result.bytesFreed)
             let summary = result.failures.isEmpty
                 ? "Cleaned \(result.trashedPaths.count) orphaned leftover(s) (\(sizeText) freed)"
                 : "Cleaned \(result.trashedPaths.count) leftover(s), \(result.failures.count) failed"
@@ -1246,6 +1249,7 @@ public final class AppViewModel: ObservableObject {
             self.operationProgressText = nil
 
             let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            self.addBytesFreed(result.bytesFreed)
             let summary = result.failures.isEmpty
                 ? "Cleaned \(result.trashedPaths.count) junk item(s) (\(sizeText) freed)"
                 : "Cleaned \(result.trashedPaths.count) item(s), \(result.failures.count) failed"
@@ -1315,6 +1319,7 @@ public final class AppViewModel: ObservableObject {
             self.operationProgressText = nil
 
             let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            self.addBytesFreed(result.bytesFreed)
             let summary = result.failures.isEmpty
                 ? "Moved \(result.trashedPaths.count) large file(s) to Trash (\(sizeText) freed)"
                 : "Removed \(result.trashedPaths.count) file(s), \(result.failures.count) failed"
@@ -1386,6 +1391,7 @@ public final class AppViewModel: ObservableObject {
             self.operationProgressText = nil
 
             let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            self.addBytesFreed(result.bytesFreed)
             let summary = result.failures.isEmpty
                 ? "Removed \(result.trashedPaths.count) duplicate(s) (\(sizeText) freed)"
                 : "Removed \(result.trashedPaths.count) duplicate(s), \(result.failures.count) failed"
@@ -1650,6 +1656,7 @@ public final class AppViewModel: ObservableObject {
             self.isPerformingOperation = false
             self.operationProgressText = nil
             let sizeText = ByteCountFormatter.string(fromByteCount: totalFreed, countStyle: .file)
+            self.addBytesFreed(totalFreed)
             let summary = "Smart Scan cleaned \(totalCleaned) item(s) (\(sizeText) freed)\(failures.isEmpty ? "" : ", \(failures.count) failed")"
             self.recordActivity(ActivityRecord(
                 operationType: .smartClean,
@@ -1791,6 +1798,7 @@ public final class AppViewModel: ObservableObject {
             }.value
 
             guard let self, trashedCount > 0 else { return }
+            self.addBytesFreed(freedBytes)
             let sizeText = ByteCountFormatter.string(fromByteCount: freedBytes, countStyle: .file)
             self.recordActivity(ActivityRecord(
                 operationType: .autoClean,
@@ -1939,5 +1947,11 @@ public final class AppViewModel: ObservableObject {
                 self.showBanner(error.localizedDescription, isError: true)
             }
         }
+    }
+
+    public func addBytesFreed(_ bytes: Int64) {
+        guard bytes > 0 else { return }
+        settings.totalBytesFreed += bytes
+        settingsStore.save(settings)
     }
 }

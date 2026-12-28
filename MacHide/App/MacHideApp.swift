@@ -90,6 +90,13 @@ struct MacHideApp: App {
                     appViewModel.setGlobalFinderVisibility(!appViewModel.finderShowAllFiles)
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("Command Palette...") {
+                    appViewModel.showCommandPalette = true
+                }
+                .keyboardShortcut("k", modifiers: .command)
             }
         }
 
