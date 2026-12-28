@@ -378,4 +378,67 @@ public final class JunkCleanerService: @unchecked Sendable {
             terminatedRunningApp: false
         )
     }
+
+    // MARK: - Secure File Shredder
+
+    /// Securely overwrites regular files with zero bytes before permanently removing them.
+    /// Enforces `SafetyGuardService` so protected directories and system-managed items are never shredded.
+    public func shredItems(
+        urls: [URL],
+        protectedDirectories: [String] = AppSettings.defaultProtectedDirectories,
+        safetyGuard: SafetyGuardService = SafetyGuardService()
+    ) -> BulkOperationResult {
+        let fm = FileManager.default
+        var succeeded: [String] = []
+        var failures: [(path: String, reason: String)] = []
+
+        for url in urls {
+            if safetyGuard.isProtectedLocation(url, protectedDirectories: protectedDirectories) {
+                failures.append((path: url.path, reason: "Refusing to shred protected location."))
+                continue
+            }
+            if safetyGuard.isSymbolicLink(url) {
+                failures.append((path: url.path, reason: "Refusing to shred symbolic link target."))
+                continue
+            }
+
+            do {
+                try shredRecursively(at: url, fileManager: fm, safetyGuard: safetyGuard)
+                succeeded.append(url.path)
+            } catch {
+                failures.append((path: url.path, reason: error.localizedDescription))
+            }
+        }
+
+        return BulkOperationResult(succeededPaths: succeeded, failures: failures, undoSteps: [])
+    }
+
+    private func shredRecursively(at url: URL, fileManager: FileManager, safetyGuard: SafetyGuardService) throws {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir) else { return }
+
+        if isDir.boolValue {
+            let children = try fileManager.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: [])
+            for child in children where !safetyGuard.isSymbolicLink(child) {
+                try shredRecursively(at: child, fileManager: fileManager, safetyGuard: safetyGuard)
+            }
+            try fileManager.removeItem(at: url)
+        } else {
+            let attrs = try? fileManager.attributesOfItem(atPath: url.path)
+            let size = (attrs?[.size] as? Int64) ?? 0
+            if size > 0, let handle = try? FileHandle(forWritingTo: url) {
+                let zeroChunk = Data(count: 65536)
+                var remaining = size
+                try? handle.seek(toOffset: 0)
+                while remaining > 0 {
+                    let toWrite = Int(min(Int64(zeroChunk.count), remaining))
+                    handle.write(toWrite == zeroChunk.count ? zeroChunk : zeroChunk.prefix(toWrite))
+                    remaining -= Int64(toWrite)
+                }
+                handle.synchronizeFile()
+                try? handle.close()
+            }
+            try fileManager.removeItem(at: url)
+        }
+    }
 }

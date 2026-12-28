@@ -285,6 +285,14 @@ struct AppUninstallerView: View {
                                     .background(Color.purple.opacity(0.2), in: Capsule())
                                     .foregroundStyle(.purple)
                             }
+                            if let cask = app.homebrewCaskName {
+                                Text("Brew Cask: \(cask)")
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.teal.opacity(0.18), in: Capsule())
+                                    .foregroundStyle(.teal)
+                            }
                             if app.isSystemApp {
                                 Text("System Protected")
                                     .font(.caption.weight(.semibold))

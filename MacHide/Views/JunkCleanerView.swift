@@ -451,13 +451,19 @@ struct JunkCleanerView: View {
                 }
                 .buttonStyle(.bordered)
 
-                Button {
-                    viewModel.scanSpaceLens()
-                } label: {
-                    Label("Scan", systemImage: "chart.bar.xaxis")
+                if viewModel.isScanningSpaceLens {
+                    Button("Cancel") {
+                        viewModel.cancelSpaceLens()
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Button {
+                        viewModel.scanSpaceLens()
+                    } label: {
+                        Label("Scan", systemImage: "chart.bar.xaxis")
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(viewModel.isScanningSpaceLens)
             }
 
             if viewModel.isScanningSpaceLens {

@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Darwin
+import UserNotifications
 
 /// Provides Mac health metrics, browser/IDE extension discovery, and macOS maintenance actions.
 public final class SystemToolkitService: @unchecked Sendable {
@@ -379,5 +380,45 @@ public final class SystemToolkitService: @unchecked Sendable {
             isCharging: isCharging,
             condition: condition
         )
+    }
+
+    // MARK: - Low Disk & Large Trash Alerts
+
+    public func checkStorageAlerts(
+        lowDiskGB: Int,
+        largeTrashGB: Int,
+        homeDirectory: URL? = nil
+    ) -> [String] {
+        var warnings: [String] = []
+        let snap = captureHealthSnapshot()
+        let lowBytes = Int64(max(1, lowDiskGB)) * 1_073_741_824
+        if snap.diskFreeBytes > 0 && snap.diskFreeBytes < lowBytes {
+            let freeText = ByteCountFormatter.string(fromByteCount: snap.diskFreeBytes, countStyle: .file)
+            warnings.append("Low disk space: only \(freeText) free (below \(lowDiskGB) GB threshold).")
+        }
+
+        let home = homeDirectory ?? FileManager.default.homeDirectoryForCurrentUser
+        let trashSize = sizeCalculator.directorySize(at: home.appendingPathComponent(".Trash"))
+        let trashLimit = Int64(max(1, largeTrashGB)) * 1_073_741_824
+        if trashSize > trashLimit {
+            let trashText = ByteCountFormatter.string(fromByteCount: trashSize, countStyle: .file)
+            warnings.append("Large Trash: \(trashText) in Trash (above \(largeTrashGB) GB threshold).")
+        }
+
+        return warnings
+    }
+
+    public func postStorageNotification(title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            let request = UNNotificationRequest(identifier: "machide.storage.\(UUID().uuidString)", content: content, trigger: nil)
+            center.add(request)
+        }
     }
 }

@@ -10,6 +10,9 @@ public struct PendingOperationConfirmation: Identifiable, Sendable {
     public let isDestructiveStyle: Bool
     public let onConfirm: @MainActor @Sendable () -> Void
 
+    private var smartScanTask: Task<Void, Never>?
+    private var spaceLensTask: Task<Void, Never>?
+
     public init(
         title: String,
         message: String,
@@ -85,6 +88,9 @@ public final class AppViewModel: ObservableObject {
     public let junkCleanerService: JunkCleanerService
     public let systemToolkitService: SystemToolkitService
 
+    private var smartScanTask: Task<Void, Never>?
+    private var spaceLensTask: Task<Void, Never>?
+
     public init(
         finderService: FinderVisibilityService = FinderVisibilityService(),
         itemService: ItemVisibilityService = ItemVisibilityService(),
@@ -141,6 +147,7 @@ public final class AppViewModel: ObservableObject {
         syncGlobalHotkey()
         refreshHealthSnapshot()
         runAutoCleanIfEnabled()
+        checkStorageAlertsIfEnabled()
     }
 
     public func syncGlobalHotkey() {
@@ -783,11 +790,12 @@ public final class AppViewModel: ObservableObject {
         let app = installedApps[idx]
         let service = uninstallerService
         Task { [weak self] in
-            let (items, sig, quarantined) = await Task.detached(priority: .userInitiated) {
+            let (items, sig, quarantined, cask) = await Task.detached(priority: .userInitiated) {
                 (
                     service.scanAssociatedItems(for: app),
                     service.inspectCodeSignature(at: app.bundleURL),
-                    service.hasQuarantineAttribute(at: app.bundleURL)
+                    service.hasQuarantineAttribute(at: app.bundleURL),
+                    service.detectHomebrewCask(for: app.name, bundleURL: app.bundleURL)
                 )
             }.value
             guard let self, let currentIdx = self.installedApps.firstIndex(where: { $0.id == appID }) else { return }
@@ -795,6 +803,7 @@ public final class AppViewModel: ObservableObject {
             self.installedApps[currentIdx].signingStatus = sig.status
             self.installedApps[currentIdx].signingAuthority = sig.authority
             self.installedApps[currentIdx].hasQuarantineAttribute = quarantined
+            self.installedApps[currentIdx].homebrewCaskName = cask
             self.installedApps[currentIdx].hasScannedLeftovers = true
             self.installedApps[currentIdx].isRunning = service.isAppRunning(
                 bundleIdentifier: app.bundleIdentifier,
@@ -1548,14 +1557,21 @@ public final class AppViewModel: ObservableObject {
         isScanningSpaceLens = true
         let targetURL = spaceLensURL
         let service = junkCleanerService
-        Task { [weak self] in
+        spaceLensTask?.cancel()
+        spaceLensTask = Task { [weak self] in
             let entries = await Task.detached(priority: .userInitiated) {
                 service.scanSpaceLens(in: targetURL)
             }.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.spaceLensEntries = entries
             self.isScanningSpaceLens = false
         }
+    }
+
+    public func cancelSpaceLens() {
+        spaceLensTask?.cancel()
+        spaceLensTask = nil
+        isScanningSpaceLens = false
     }
 
     public func requestRemoveSpaceLensEntry(_ entry: SpaceLensEntry) {
@@ -1583,14 +1599,21 @@ public final class AppViewModel: ObservableObject {
         isRunningSmartScan = true
         let junkService = junkCleanerService
         let appService = uninstallerService
-        Task { [weak self] in
+        smartScanTask?.cancel()
+        smartScanTask = Task { [weak self] in
             let report = await Task.detached(priority: .userInitiated) {
                 junkService.runSmartScan(uninstallerService: appService)
             }.value
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             self.smartScanReport = report
             self.isRunningSmartScan = false
         }
+    }
+
+    public func cancelSmartScan() {
+        smartScanTask?.cancel()
+        smartScanTask = nil
+        isRunningSmartScan = false
     }
 
     public func requestCleanSmartScan() {
@@ -1775,6 +1798,70 @@ public final class AppViewModel: ObservableObject {
                 targetPaths: ["Auto-Clean Schedule"],
                 outcome: .succeeded
             ))
+        }
+    }
+
+    // MARK: - Secure Shredder & Storage Alerts
+
+    public func requestShredItems(urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Securely Shred \(urls.count) Item(s)?",
+            message: "WARNING: Shredding overwrites file bytes with zeros and PERMANENTLY deletes \(urls.count) item(s) without moving them to Trash. This cannot be undone.",
+            confirmButtonTitle: "Shred Permanently",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performShredItems(urls: urls)
+            }
+        )
+    }
+
+    private func performShredItems(urls: [URL]) {
+        let cleaner = junkCleanerService
+        let protected = settings.protectedDirectories
+        isPerformingOperation = true
+        operationProgressText = "Securely shredding \(urls.count) item(s)..."
+
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                cleaner.shredItems(urls: urls, protectedDirectories: protected)
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let summary = result.failures.isEmpty
+                ? "Securely shredded \(result.succeededPaths.count) item(s)"
+                : "Shredded \(result.succeededPaths.count) item(s), \(result.failures.count) failed"
+
+            self.recordActivity(ActivityRecord(
+                operationType: .shredItem,
+                summary: summary,
+                targetPaths: urls.map(\.path),
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+            self.scanCurrentDirectory()
+            self.showBanner(summary, isError: !result.failures.isEmpty)
+        }
+    }
+
+    public func checkStorageAlertsIfEnabled() {
+        guard settings.enableStorageAlerts else { return }
+        let lowDiskGB = settings.lowDiskAlertThresholdGB
+        let largeTrashGB = settings.largeTrashAlertThresholdGB
+        let toolkit = systemToolkitService
+
+        Task { [weak self] in
+            let warnings = await Task.detached(priority: .utility) {
+                toolkit.checkStorageAlerts(lowDiskGB: lowDiskGB, largeTrashGB: largeTrashGB)
+            }.value
+            guard let self, let first = warnings.first else { return }
+            toolkit.postStorageNotification(title: "MacHide Storage Alert", body: warnings.joined(separator: " "))
+            if self.statusBannerMessage == nil {
+                self.showBanner(first, isError: true)
+            }
         }
     }
 }

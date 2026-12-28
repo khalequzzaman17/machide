@@ -191,18 +191,22 @@ struct DashboardView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button {
-                    viewModel.runSmartScan()
-                } label: {
-                    if viewModel.isRunningSmartScan {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
+                if viewModel.isRunningSmartScan {
+                    ProgressView()
+                        .controlSize(.small)
+                    Button("Cancel") {
+                        viewModel.cancelSmartScan()
+                    }
+                    .buttonStyle(.bordered)
+                } else {
+                    Button {
+                        viewModel.runSmartScan()
+                    } label: {
                         Label("Run Smart Scan", systemImage: "sparkles")
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(viewModel.isPerformingOperation)
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(viewModel.isRunningSmartScan || viewModel.isPerformingOperation)
 
                 if let report = viewModel.smartScanReport, report.totalReclaimableBytes > 0 {
                     Button {

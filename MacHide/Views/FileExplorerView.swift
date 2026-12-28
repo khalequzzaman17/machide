@@ -197,6 +197,16 @@ struct FileExplorerView: View {
             .buttonStyle(.borderedProminent)
             .tint(.green)
             .controlSize(.small)
+
+            Button {
+                viewModel.requestShredItems(urls: selectedItems.map(\.url))
+            } label: {
+                Label("Shred", systemImage: "flame.fill")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
+            .controlSize(.small)
+            .help("Overwrite and permanently delete selected items")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

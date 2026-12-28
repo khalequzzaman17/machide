@@ -89,6 +89,31 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Storage & Trash Alerts") {
+                Toggle("Warn on low disk space or large Trash", isOn: $viewModel.settings.enableStorageAlerts)
+                    .onChange(of: viewModel.settings.enableStorageAlerts) { _ in
+                        viewModel.saveSettings()
+                    }
+
+                Picker("Low disk space threshold", selection: $viewModel.settings.lowDiskAlertThresholdGB) {
+                    Text("5 GB").tag(5)
+                    Text("10 GB").tag(10)
+                    Text("20 GB").tag(20)
+                }
+                .onChange(of: viewModel.settings.lowDiskAlertThresholdGB) { _ in
+                    viewModel.saveSettings()
+                }
+
+                Picker("Large Trash threshold", selection: $viewModel.settings.largeTrashAlertThresholdGB) {
+                    Text("2 GB").tag(2)
+                    Text("5 GB").tag(5)
+                    Text("10 GB").tag(10)
+                }
+                .onChange(of: viewModel.settings.largeTrashAlertThresholdGB) { _ in
+                    viewModel.saveSettings()
+                }
+            }
+
             Section("Protected Directories") {
                 ForEach(viewModel.settings.protectedDirectories, id: \.self) { path in
                     HStack {

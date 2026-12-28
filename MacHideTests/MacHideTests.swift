@@ -957,6 +957,39 @@ public final class MacHideTestSuite {
         try expectTrue(FileManager.default.fileExists(atPath: newFile.path))
     }
 
+    // 31. Secure File Shredder, Homebrew Cask detection, and Storage Alerts
+    func testShredderCaskDetectionAndStorageAlerts() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+
+        let secretFile = try makeFile("secret.env", contents: "SECRET_TOKEN=12345")
+        let cleaner = JunkCleanerService()
+        let shredRes = cleaner.shredItems(urls: [secretFile], protectedDirectories: [])
+        try expectEqual(shredRes.succeededPaths.count, 1)
+        try expectFalse(FileManager.default.fileExists(atPath: secretFile.path))
+
+        // Protected path must be refused
+        let protectedRes = cleaner.shredItems(
+            urls: [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")],
+            protectedDirectories: AppSettings.defaultProtectedDirectories
+        )
+        try expectEqual(protectedRes.failures.count, 1)
+
+        // Homebrew Caskroom detection
+        let caskroom = try makeFolder("Caskroom")
+        _ = try makeFolder("Caskroom/visual-studio-code/1.95.0/Visual Studio Code.app")
+        let uninstaller = AppUninstallerService()
+        let detected = uninstaller.detectHomebrewCask(
+            for: "Visual Studio Code",
+            bundleURL: URL(fileURLWithPath: "/Applications/Visual Studio Code.app"),
+            caskroomPaths: [caskroom.path]
+        )
+        try expectEqual(detected, "visual-studio-code")
+
+        // Storage alerts check (should not crash and returns array)
+        let alerts = SystemToolkitService().checkStorageAlerts(lowDiskGB: 1, largeTrashGB: 1000, homeDirectory: tempRoot)
+        try expectTrue(alerts.isEmpty)
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -989,7 +1022,8 @@ public final class MacHideTestSuite {
             ("testExtensionsAndHealthSnapshot", testExtensionsAndHealthSnapshot),
             ("testSpaceLensAndSmartScan", testSpaceLensAndSmartScan),
             ("testCodeSignatureAndQuarantineInspection", testCodeSignatureAndQuarantineInspection),
-            ("testBatteryHealthHomebrewAndAutoClean", testBatteryHealthHomebrewAndAutoClean)
+            ("testBatteryHealthHomebrewAndAutoClean", testBatteryHealthHomebrewAndAutoClean),
+            ("testShredderCaskDetectionAndStorageAlerts", testShredderCaskDetectionAndStorageAlerts)
         ]
 
         var passed = 0

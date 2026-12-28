@@ -534,6 +534,20 @@ public final class AppUninstallerService: @unchecked Sendable {
                 )
             }
 
+            if item.category == .applicationBundle,
+               let caskName = app.homebrewCaskName,
+               let brew = SystemToolkitService(processRunner: processRunner).resolveBrewExecutable() {
+                _ = try? processRunner.run(
+                    executablePath: brew,
+                    arguments: ["uninstall", "--cask", caskName]
+                )
+                if !FileManager.default.fileExists(atPath: item.url.path) {
+                    trashedPaths.append(item.url.path)
+                    bytesFreed += item.size
+                    continue
+                }
+            }
+
             do {
                 try FileManager.default.trashItem(at: item.url, resultingItemURL: nil)
                 trashedPaths.append(item.url.path)
@@ -795,5 +809,41 @@ public final class AppUninstallerService: @unchecked Sendable {
             }
         }
         return total
+    }
+
+    // MARK: - Homebrew Cask Sync
+
+    /// Checks Homebrew Caskroom directories to see if an `.app` was installed via a Homebrew Cask.
+    public func detectHomebrewCask(
+        for appName: String,
+        bundleURL: URL,
+        caskroomPaths: [String] = ["/opt/homebrew/Caskroom", "/usr/local/Caskroom"]
+    ) -> String? {
+        let fm = FileManager.default
+        let targetAppName = bundleURL.lastPathComponent.lowercased()
+        let normalizedName = appName.lowercased().replacingOccurrences(of: " ", with: "-")
+
+        for root in caskroomPaths {
+            guard let tokens = try? fm.contentsOfDirectory(atPath: root) else { continue }
+            for token in tokens {
+                let lowerToken = token.lowercased()
+                if lowerToken == normalizedName || lowerToken == bundleURL.deletingPathExtension().lastPathComponent.lowercased() {
+                    return token
+                }
+            }
+            for token in tokens {
+                let tokenDir = URL(fileURLWithPath: root).appendingPathComponent(token)
+                guard let versions = try? fm.contentsOfDirectory(at: tokenDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+                    continue
+                }
+                for verDir in versions {
+                    if let entries = try? fm.contentsOfDirectory(at: verDir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]),
+                       entries.contains(where: { $0.lastPathComponent.lowercased() == targetAppName }) {
+                        return token
+                    }
+                }
+            }
+        }
+        return nil
     }
 }

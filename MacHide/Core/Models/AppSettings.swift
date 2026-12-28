@@ -14,6 +14,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var maxHistoryEntries: Int
     public var autoCleanOldTrashDays: Int
     public var autoCleanOldInstallersDays: Int
+    public var enableStorageAlerts: Bool
+    public var lowDiskAlertThresholdGB: Int
+    public var largeTrashAlertThresholdGB: Int
 
     public static var defaultProtectedDirectories: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -47,7 +50,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
             enableGlobalHotkey: true,
             maxHistoryEntries: 500,
             autoCleanOldTrashDays: 0,
-            autoCleanOldInstallersDays: 0
+            autoCleanOldInstallersDays: 0,
+            enableStorageAlerts: true,
+            lowDiskAlertThresholdGB: 10,
+            largeTrashAlertThresholdGB: 5
         )
     }
 
@@ -63,7 +69,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         enableGlobalHotkey: Bool = true,
         maxHistoryEntries: Int,
         autoCleanOldTrashDays: Int = 0,
-        autoCleanOldInstallersDays: Int = 0
+        autoCleanOldInstallersDays: Int = 0,
+        enableStorageAlerts: Bool = true,
+        lowDiskAlertThresholdGB: Int = 10,
+        largeTrashAlertThresholdGB: Int = 5
     ) {
         self.defaultScanDirectoryPath = defaultScanDirectoryPath
         self.confirmBeforeBulkOperations = confirmBeforeBulkOperations
@@ -77,6 +86,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.maxHistoryEntries = maxHistoryEntries
         self.autoCleanOldTrashDays = autoCleanOldTrashDays
         self.autoCleanOldInstallersDays = autoCleanOldInstallersDays
+        self.enableStorageAlerts = enableStorageAlerts
+        self.lowDiskAlertThresholdGB = lowDiskAlertThresholdGB
+        self.largeTrashAlertThresholdGB = largeTrashAlertThresholdGB
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,6 +106,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         maxHistoryEntries = try container.decodeIfPresent(Int.self, forKey: .maxHistoryEntries) ?? defaults.maxHistoryEntries
         autoCleanOldTrashDays = try container.decodeIfPresent(Int.self, forKey: .autoCleanOldTrashDays) ?? defaults.autoCleanOldTrashDays
         autoCleanOldInstallersDays = try container.decodeIfPresent(Int.self, forKey: .autoCleanOldInstallersDays) ?? defaults.autoCleanOldInstallersDays
+        enableStorageAlerts = try container.decodeIfPresent(Bool.self, forKey: .enableStorageAlerts) ?? defaults.enableStorageAlerts
+        lowDiskAlertThresholdGB = try container.decodeIfPresent(Int.self, forKey: .lowDiskAlertThresholdGB) ?? defaults.lowDiskAlertThresholdGB
+        largeTrashAlertThresholdGB = try container.decodeIfPresent(Int.self, forKey: .largeTrashAlertThresholdGB) ?? defaults.largeTrashAlertThresholdGB
     }
 }
 

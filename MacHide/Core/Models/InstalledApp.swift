@@ -101,6 +101,7 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
     public var signingStatus: AppSigningStatus
     public var signingAuthority: String?
     public var hasQuarantineAttribute: Bool
+    public var homebrewCaskName: String?
     public let isSystemApp: Bool
     public var isRunning: Bool
     public var associatedItems: [AppAssociatedItem]
@@ -142,6 +143,7 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         signingStatus: AppSigningStatus = .unknown,
         signingAuthority: String? = nil,
         hasQuarantineAttribute: Bool = false,
+        homebrewCaskName: String? = nil,
         isSystemApp: Bool,
         isRunning: Bool,
         associatedItems: [AppAssociatedItem] = [],
@@ -158,6 +160,7 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         self.signingStatus = signingStatus
         self.signingAuthority = signingAuthority
         self.hasQuarantineAttribute = hasQuarantineAttribute
+        self.homebrewCaskName = homebrewCaskName
         self.isSystemApp = isSystemApp
         self.isRunning = isRunning
         self.associatedItems = associatedItems
