@@ -12,6 +12,7 @@ public struct PendingOperationConfirmation: Identifiable, Sendable {
 
     private var smartScanTask: Task<Void, Never>?
     private var spaceLensTask: Task<Void, Never>?
+    private var bannerDismissTask: Task<Void, Never>?
 
     public init(
         title: String,
@@ -98,6 +99,7 @@ public final class AppViewModel: ObservableObject {
 
     private var smartScanTask: Task<Void, Never>?
     private var spaceLensTask: Task<Void, Never>?
+    private var bannerDismissTask: Task<Void, Never>?
 
     public init(
         finderService: FinderVisibilityService = FinderVisibilityService(),
@@ -773,9 +775,19 @@ public final class AppViewModel: ObservableObject {
     public func showBanner(_ message: String, isError: Bool) {
         statusBannerMessage = message
         statusBannerIsError = isError
+        bannerDismissTask?.cancel()
+        bannerDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            if self.statusBannerMessage == message {
+                self.statusBannerMessage = nil
+            }
+        }
     }
 
     public func dismissBanner() {
+        bannerDismissTask?.cancel()
+        bannerDismissTask = nil
         statusBannerMessage = nil
     }
 

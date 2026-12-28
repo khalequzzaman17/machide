@@ -99,10 +99,10 @@ struct AppUninstallerView: View {
             if uiState.mode == .installedApps {
                 HSplitView {
                     appListPane
-                        .frame(minWidth: 270, idealWidth: 310, maxWidth: 380)
+                        .frame(minWidth: 230, idealWidth: 255, maxWidth: 310)
 
                     appDetailPane
-                        .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if uiState.mode == .orphanedLeftovers {
                 orphanedLeftoversPane
@@ -241,20 +241,39 @@ struct AppUninstallerView: View {
     private var appDetailPane: some View {
         if let app = selectedApp {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .center, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundleURL.path))
                         .resizable()
-                        .frame(width: 52, height: 52)
+                        .frame(width: 50, height: 50)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(app.name)
                                 .font(.title2.weight(.bold))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .layoutPriority(1)
+
+                            Spacer(minLength: 8)
+
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(ByteCountFormatter.string(fromByteCount: app.selectedRemovalSize, countStyle: .file))
+                                    .font(.title3.weight(.bold))
+                                    .fixedSize()
+                                Text("selected to remove")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize()
+                            }
+                        }
+
+                        HStack(spacing: 6) {
                             Text("v\(app.version)")
                                 .font(.caption)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Color.secondary.opacity(0.18), in: Capsule())
+                                .fixedSize()
                             if app.architecture != .unknown {
                                 Text(app.architecture.rawValue)
                                     .font(.caption.weight(.medium))
@@ -265,6 +284,7 @@ struct AppUninstallerView: View {
                                         in: Capsule()
                                     )
                                     .foregroundStyle(app.architecture == .intel ? .orange : .blue)
+                                    .fixedSize()
                             }
                             if app.signingStatus != .unknown {
                                 Text(app.signingStatus.rawValue)
@@ -276,6 +296,7 @@ struct AppUninstallerView: View {
                                         in: Capsule()
                                     )
                                     .foregroundStyle(app.signingStatus == .unsigned || app.signingStatus == .adHoc ? .yellow : .green)
+                                    .fixedSize()
                             }
                             if app.hasQuarantineAttribute {
                                 Text("Quarantined")
@@ -284,14 +305,16 @@ struct AppUninstallerView: View {
                                     .padding(.vertical, 2)
                                     .background(Color.purple.opacity(0.2), in: Capsule())
                                     .foregroundStyle(.purple)
+                                    .fixedSize()
                             }
                             if let cask = app.homebrewCaskName {
-                                Text("Brew Cask: \(cask)")
+                                Text("Brew: \(cask)")
                                     .font(.caption.weight(.medium))
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2)
                                     .background(Color.teal.opacity(0.18), in: Capsule())
                                     .foregroundStyle(.teal)
+                                    .fixedSize()
                             }
                             if app.isSystemApp {
                                 Text("System Protected")
@@ -300,17 +323,21 @@ struct AppUninstallerView: View {
                                     .padding(.vertical, 2)
                                     .background(Color.red.opacity(0.18), in: Capsule())
                                     .foregroundStyle(.red)
+                                    .fixedSize()
                             }
                         }
 
-                        HStack(spacing: 10) {
+                        HStack(spacing: 8) {
                             Text(app.bundleIdentifier ?? "No Bundle Identifier")
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             if let lastUsed = app.lastUsedDate {
                                 Text("• Last used \(lastUsed.formatted(date: .abbreviated, time: .omitted))")
                                     .font(.caption)
                                     .foregroundStyle(app.isUnused90Days ? .orange : .secondary)
+                                    .fixedSize()
                             }
                         }
 
@@ -320,74 +347,84 @@ struct AppUninstallerView: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-
-                    Spacer()
-
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text(ByteCountFormatter.string(fromByteCount: app.selectedRemovalSize, countStyle: .file))
-                            .font(.title3.weight(.bold))
-                        Text("selected to remove")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
                 }
 
-                HStack(spacing: 10) {
-                    Button {
-                        viewModel.scanLeftovers(for: app.id)
-                    } label: {
-                        Label("Rescan Leftovers", systemImage: "magnifyingglass")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("Select All") {
-                        viewModel.setAllAssociatedItemsSelected(appID: app.id, selected: true)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button("Deselect All") {
-                        viewModel.setAllAssociatedItemsSelected(appID: app.id, selected: false)
-                    }
-                    .buttonStyle(.bordered)
-
-                    Spacer()
-
-                    if app.hasQuarantineAttribute {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
                         Button {
-                            viewModel.requestClearQuarantine(for: app)
+                            viewModel.scanLeftovers(for: app.id)
                         } label: {
-                            Label("Clear Quarantine", systemImage: "lock.open.fill")
+                            Label("Rescan", systemImage: "magnifyingglass")
                         }
                         .buttonStyle(.bordered)
-                        .tint(.purple)
-                        .disabled(viewModel.isPerformingOperation)
+                        .controlSize(.small)
+                        .fixedSize()
+
+                        Button("Select All") {
+                            viewModel.setAllAssociatedItemsSelected(appID: app.id, selected: true)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize()
+
+                        Button("Deselect All") {
+                            viewModel.setAllAssociatedItemsSelected(appID: app.id, selected: false)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize()
+
+                        Spacer()
                     }
 
-                    Button {
-                        viewModel.backupAppSettings(for: app)
-                    } label: {
-                        Label("Backup Settings", systemImage: "archivebox")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(viewModel.isPerformingOperation || !app.hasScannedLeftovers)
+                    HStack(spacing: 8) {
+                        if app.hasQuarantineAttribute {
+                            Button {
+                                viewModel.requestClearQuarantine(for: app)
+                            } label: {
+                                Label("Clear Quarantine", systemImage: "lock.open.fill")
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.purple)
+                            .controlSize(.small)
+                            .fixedSize()
+                            .disabled(viewModel.isPerformingOperation)
+                        }
 
-                    Button {
-                        viewModel.requestResetApp(app)
-                    } label: {
-                        Label("Reset App", systemImage: "arrow.counterclockwise")
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(.orange)
-                    .disabled(app.isSystemApp || viewModel.isPerformingOperation || !app.hasScannedLeftovers)
+                        Button {
+                            viewModel.backupAppSettings(for: app)
+                        } label: {
+                            Label("Backup Settings", systemImage: "archivebox")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .disabled(viewModel.isPerformingOperation || !app.hasScannedLeftovers)
 
-                    Button {
-                        viewModel.requestUninstallApp(app)
-                    } label: {
-                        Label(app.isRunning ? "Quit & Uninstall" : "Uninstall", systemImage: "trash.fill")
+                        Button {
+                            viewModel.requestResetApp(app)
+                        } label: {
+                            Label("Reset App", systemImage: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.orange)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .disabled(app.isSystemApp || viewModel.isPerformingOperation || !app.hasScannedLeftovers)
+
+                        Spacer()
+
+                        Button {
+                            viewModel.requestUninstallApp(app)
+                        } label: {
+                            Label(app.isRunning ? "Quit & Uninstall" : "Uninstall", systemImage: "trash.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .controlSize(.small)
+                        .fixedSize()
+                        .disabled(app.isSystemApp || app.selectedRemovalSize == 0 || viewModel.isPerformingOperation)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.red)
-                    .disabled(app.isSystemApp || app.selectedRemovalSize == 0 || viewModel.isPerformingOperation)
                 }
 
                 Divider()

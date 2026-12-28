@@ -374,6 +374,10 @@ public final class SystemToolkitService: @unchecked Sendable {
     }
 
     public func parseBatteryIOReg(_ text: String) -> BatteryHealthInfo? {
+        if text.contains("\"BatteryInstalled\" = No") || text.contains("\"BatteryInstalled\" = false") {
+            return nil
+        }
+
         func extractInt(_ key: String) -> Int? {
             let pattern = "\"\(key)\"\\s*=\\s*(\\d+)"
             guard let regex = try? NSRegularExpression(pattern: pattern),
@@ -385,7 +389,8 @@ public final class SystemToolkitService: @unchecked Sendable {
         }
 
         guard let cycles = extractInt("CycleCount") else { return nil }
-        let rawMax = extractInt("AppleRawMaxCapacity") ?? extractInt("MaxCapacity") ?? 100
+        let rawMax = extractInt("AppleRawMaxCapacity") ?? extractInt("MaxCapacity") ?? 0
+        guard rawMax > 0 else { return nil }
         let design = extractInt("DesignCapacity") ?? 100
         let maxPct: Int
         if design > 100 && rawMax > 100 {

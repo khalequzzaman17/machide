@@ -944,6 +944,13 @@ public final class MacHideTestSuite {
         try expectTrue(batt?.isCharging == true)
         try expectEqual(batt?.condition, "Normal")
 
+        let desktopIOReg = """
+        "BatteryInstalled" = No
+        "MaxCapacity" = 0
+        "CycleCount" = 0
+        """
+        try expectTrue(toolkit.parseBatteryIOReg(desktopIOReg) == nil)
+
         let cleanDir = try makeFolder("OldClean")
         let oldFile = try makeFile("OldClean/old.dmg", contents: "old")
         let newFile = try makeFile("OldClean/new.dmg", contents: "new")

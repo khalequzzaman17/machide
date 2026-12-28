@@ -58,7 +58,7 @@ struct MacHideApp: App {
         WindowGroup(id: "main") {
             MainContentView(viewModel: appViewModel)
                 .preferredColorScheme(.dark)
-                .frame(minWidth: 1020, minHeight: 680)
+                .frame(minWidth: 1060, minHeight: 700)
                 .onAppear {
                     let provider = MacHideServicesProvider(viewModel: appViewModel)
                     appDelegate.servicesProvider = provider

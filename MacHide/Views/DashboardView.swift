@@ -10,9 +10,7 @@ struct DashboardView: View {
     @ObservedObject var viewModel: AppViewModel
     @StateObject private var options = DashboardOptionsState()
 
-    private let healthColumns = [
-        GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 14)
-    ]
+    private let healthColumns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
 
     var body: some View {
         ScrollView {
