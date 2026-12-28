@@ -266,6 +266,25 @@ struct AppUninstallerView: View {
                                     )
                                     .foregroundStyle(app.architecture == .intel ? .orange : .blue)
                             }
+                            if app.signingStatus != .unknown {
+                                Text(app.signingStatus.rawValue)
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        (app.signingStatus == .unsigned || app.signingStatus == .adHoc ? Color.yellow : Color.green).opacity(0.16),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(app.signingStatus == .unsigned || app.signingStatus == .adHoc ? .yellow : .green)
+                            }
+                            if app.hasQuarantineAttribute {
+                                Text("Quarantined")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Color.purple.opacity(0.2), in: Capsule())
+                                    .foregroundStyle(.purple)
+                            }
                             if app.isSystemApp {
                                 Text("System Protected")
                                     .font(.caption.weight(.semibold))
@@ -324,6 +343,17 @@ struct AppUninstallerView: View {
                     .buttonStyle(.bordered)
 
                     Spacer()
+
+                    if app.hasQuarantineAttribute {
+                        Button {
+                            viewModel.requestClearQuarantine(for: app)
+                        } label: {
+                            Label("Clear Quarantine", systemImage: "lock.open.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(.purple)
+                        .disabled(viewModel.isPerformingOperation)
+                    }
 
                     Button {
                         viewModel.requestResetApp(app)

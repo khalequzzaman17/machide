@@ -269,4 +269,57 @@ public final class JunkCleanerService: @unchecked Sendable {
         let digest = hasher.finalize()
         return digest.map { String(format: "%02x", $0) }.joined()
     }
+
+    // MARK: - Space Lens & Smart Scan
+
+    /// Scans top-level items inside `directoryURL`, computes each item's recursive size and share of total space.
+    public func scanSpaceLens(in directoryURL: URL) -> [SpaceLensEntry] {
+        let fm = FileManager.default
+        guard let contents = try? fm.contentsOfDirectory(
+            at: directoryURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: []
+        ) else {
+            return []
+        }
+
+        var rawEntries: [(URL, Int64, Bool)] = []
+        var totalBytes: Int64 = 0
+
+        for child in contents {
+            let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true { continue }
+            let isDir = values?.isDirectory ?? false
+            let size = sizeCalculator.directorySize(at: child)
+            totalBytes += size
+            rawEntries.append((child, size, isDir))
+        }
+
+        return rawEntries
+            .map { url, size, isDir in
+                let share = totalBytes > 0 ? Double(size) / Double(totalBytes) : 0
+                return SpaceLensEntry(url: url, size: size, shareOfParent: share, isDirectory: isDir)
+            }
+            .sorted { $0.size > $1.size }
+    }
+
+    /// Runs a unified Smart Scan across User/Dev Junk, Orphaned Leftovers, and Downloads Installers.
+    public func runSmartScan(
+        uninstallerService: AppUninstallerService,
+        homeDirectory: URL? = nil
+    ) -> SmartScanReport {
+        let home = homeDirectory ?? FileManager.default.homeDirectoryForCurrentUser
+        let junk = scanJunk(homeDirectory: home, includeTrash: false)
+        let installed = uninstallerService.discoverInstalledApps()
+        let orphans = uninstallerService.scanOrphanedLeftovers(installedApps: installed, homeDirectory: home)
+        let downloads = home.appendingPathComponent("Downloads", isDirectory: true)
+        let installers = scanLargeFiles(in: downloads, minimumBytes: Int64.max, includeInstallers: true)
+            .filter(\.isInstallerArchive)
+
+        return SmartScanReport(
+            junkItems: junk,
+            orphanedLeftovers: orphans,
+            oldInstallers: installers
+        )
+    }
 }

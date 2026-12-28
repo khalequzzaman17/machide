@@ -65,6 +65,7 @@ struct DashboardView: View {
                 }
 
                 globalFinderCard
+                smartScanCard
                 directoryQuickActionsCard
 
                 SafetyBannerView(
@@ -169,6 +170,72 @@ struct DashboardView: View {
                 .tint(!viewModel.finderShowAllFiles ? .orange : .gray.opacity(0.35))
                 .controlSize(.large)
                 .disabled(viewModel.isPerformingOperation)
+            }
+        }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var smartScanCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Smart Scan")
+                        .font(.headline)
+                    Text("Scan System & Dev Junk, Orphaned Leftovers, and Downloads Installers in one click.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    viewModel.runSmartScan()
+                } label: {
+                    if viewModel.isRunningSmartScan {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("Run Smart Scan", systemImage: "sparkles")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isRunningSmartScan || viewModel.isPerformingOperation)
+
+                if let report = viewModel.smartScanReport, report.totalReclaimableBytes > 0 {
+                    Button {
+                        viewModel.requestCleanSmartScan()
+                    } label: {
+                        Label(
+                            "Clean \(ByteCountFormatter.string(fromByteCount: report.totalReclaimableBytes, countStyle: .file))",
+                            systemImage: "trash.fill"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .disabled(viewModel.isPerformingOperation)
+                }
+            }
+
+            if let report = viewModel.smartScanReport {
+                HStack(spacing: 16) {
+                    Label(
+                        "Junk: \(ByteCountFormatter.string(fromByteCount: report.junkBytes, countStyle: .file))",
+                        systemImage: "internaldrive.fill"
+                    )
+                    Label(
+                        "Orphans: \(ByteCountFormatter.string(fromByteCount: report.orphanedBytes, countStyle: .file))",
+                        systemImage: "trash.slash.fill"
+                    )
+                    Label(
+                        "Installers: \(ByteCountFormatter.string(fromByteCount: report.installersBytes, countStyle: .file))",
+                        systemImage: "externaldrive.fill"
+                    )
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
             }
         }
         .padding(18)
@@ -304,6 +371,72 @@ struct DashboardView: View {
                         }
                     }
                 }
+            }
+        }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var smartScanCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Smart Scan")
+                        .font(.headline)
+                    Text("Scan System & Dev Junk, Orphaned Leftovers, and Downloads Installers in one click.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    viewModel.runSmartScan()
+                } label: {
+                    if viewModel.isRunningSmartScan {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("Run Smart Scan", systemImage: "sparkles")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isRunningSmartScan || viewModel.isPerformingOperation)
+
+                if let report = viewModel.smartScanReport, report.totalReclaimableBytes > 0 {
+                    Button {
+                        viewModel.requestCleanSmartScan()
+                    } label: {
+                        Label(
+                            "Clean \(ByteCountFormatter.string(fromByteCount: report.totalReclaimableBytes, countStyle: .file))",
+                            systemImage: "trash.fill"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .disabled(viewModel.isPerformingOperation)
+                }
+            }
+
+            if let report = viewModel.smartScanReport {
+                HStack(spacing: 16) {
+                    Label(
+                        "Junk: \(ByteCountFormatter.string(fromByteCount: report.junkBytes, countStyle: .file))",
+                        systemImage: "internaldrive.fill"
+                    )
+                    Label(
+                        "Orphans: \(ByteCountFormatter.string(fromByteCount: report.orphanedBytes, countStyle: .file))",
+                        systemImage: "trash.slash.fill"
+                    )
+                    Label(
+                        "Installers: \(ByteCountFormatter.string(fromByteCount: report.installersBytes, countStyle: .file))",
+                        systemImage: "externaldrive.fill"
+                    )
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
             }
         }
         .padding(18)

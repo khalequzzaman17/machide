@@ -7,6 +7,7 @@ private final class JunkCleanerUIState: ObservableObject {
         case junk = "System & Dev Junk"
         case largeFiles = "Large & Old Files"
         case duplicates = "Duplicate Files"
+        case spaceLens = "Space Lens"
         var id: String { rawValue }
     }
 
@@ -42,8 +43,10 @@ struct JunkCleanerView: View {
                 junkPane
             } else if uiState.tab == .largeFiles {
                 largeFilesPane
-            } else {
+            } else if uiState.tab == .duplicates {
                 duplicatesPane
+            } else {
+                spaceLensPane
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
@@ -414,6 +417,121 @@ struct JunkCleanerView: View {
         .onAppear {
             if viewModel.duplicateGroups.isEmpty {
                 viewModel.scanDuplicates()
+            }
+        }
+    }
+
+    private var spaceLensPane: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Space Lens")
+                        .font(.title2.weight(.bold))
+                    Text("Folder size breakdown for: \(viewModel.spaceLensURL.path)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+
+                Button("Up") {
+                    let parent = viewModel.spaceLensURL.deletingLastPathComponent()
+                    if parent.path != viewModel.spaceLensURL.path {
+                        viewModel.spaceLensURL = parent
+                        viewModel.scanSpaceLens()
+                    }
+                }
+                .buttonStyle(.bordered)
+
+                Button("Choose Folder") {
+                    if let url = FolderPicker.chooseFolder(initialURL: viewModel.spaceLensURL, title: "Choose Folder for Space Lens") {
+                        viewModel.spaceLensURL = url
+                        viewModel.scanSpaceLens()
+                    }
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    viewModel.scanSpaceLens()
+                } label: {
+                    Label("Scan", systemImage: "chart.bar.xaxis")
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.isScanningSpaceLens)
+            }
+
+            if viewModel.isScanningSpaceLens {
+                ProgressView("Calculating folder sizes...")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.spaceLensEntries.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "chart.pie")
+                        .font(.system(size: 40))
+                        .foregroundStyle(.secondary)
+                    Text("No items to display")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(viewModel.spaceLensEntries) { entry in
+                    HStack(spacing: 12) {
+                        Image(systemName: entry.isDirectory ? "folder.fill" : "doc.fill")
+                            .foregroundStyle(entry.isDirectory ? .blue : .secondary)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(entry.name)
+                                    .font(.body.weight(.medium))
+                                Spacer()
+                                Text(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                Text(String(format: "(%.1f%%)", entry.shareOfParent * 100))
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            ProgressView(value: min(max(entry.shareOfParent, 0), 1))
+                                .tint(entry.shareOfParent > 0.3 ? .orange : .blue)
+                        }
+
+                        if entry.isDirectory {
+                            Button {
+                                viewModel.spaceLensURL = entry.url
+                                viewModel.scanSpaceLens()
+                            } label: {
+                                Image(systemName: "arrow.right.circle")
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .help("Drill into folder")
+                        }
+
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+
+                        Button {
+                            viewModel.requestRemoveSpaceLensEntry(entry)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(.red)
+                    }
+                    .padding(.vertical, 3)
+                }
+                .listStyle(.inset(alternatesRowBackgrounds: true))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(24)
+        .onAppear {
+            if viewModel.spaceLensEntries.isEmpty {
+                viewModel.scanSpaceLens()
             }
         }
     }

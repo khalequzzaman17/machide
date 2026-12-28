@@ -2,6 +2,8 @@ import Foundation
 import AppKit
 import CoreServices
 import MachO
+import Security
+import Darwin
 
 /// Discovers installed macOS applications, scans their associated leftovers across Library
 /// locations (inspired by CleanMyMac's UninstallerScanning architecture), terminates running
@@ -694,6 +696,64 @@ public final class AppUninstallerService: @unchecked Sendable {
                 failures: [(path: plugin.url.path, reason: error.localizedDescription)],
                 bytesFreed: 0,
                 terminatedRunningApp: false
+            )
+        }
+    }
+
+    // MARK: - Code Signature & Gatekeeper Quarantine
+
+    /// Inspects an `.app` bundle's code signature using macOS `Security.framework`.
+    public func inspectCodeSignature(at bundleURL: URL) -> (status: AppSigningStatus, authority: String?) {
+        var staticCode: SecStaticCode?
+        let createStatus = SecStaticCodeCreateWithPath(bundleURL as CFURL, SecCSFlags(), &staticCode)
+        guard createStatus == errSecSuccess, let code = staticCode else {
+            return (.unsigned, nil)
+        }
+
+        var infoCF: CFDictionary?
+        let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+        let copyStatus = SecCodeCopySigningInformation(code, flags, &infoCF)
+        guard copyStatus == errSecSuccess, let info = infoCF as? [String: Any] else {
+            return (.unsigned, nil)
+        }
+
+        let certs = info[kSecCodeInfoCertificates as String] as? [SecCertificate] ?? []
+        let authority = certs.first.flatMap { SecCertificateCopySubjectSummary($0) as String? }
+        let codeFlags = info[kSecCodeInfoFlags as String] as? UInt32 ?? 0
+        let isAdHoc = (codeFlags & 0x0002) != 0
+
+        if isAdHoc || certs.isEmpty {
+            return (.adHoc, authority)
+        }
+        if let authority {
+            if authority.contains("Developer ID") {
+                return (.developerID, authority)
+            }
+            if authority.contains("Apple Mac OS Application Signing") || authority.contains("Mac App Store") {
+                return (.appStore, authority)
+            }
+            if authority.contains("Apple") || authority.contains("Software Signing") {
+                return (.appleSystem, authority)
+            }
+        }
+        return (.developerID, authority)
+    }
+
+    /// Checks whether `com.apple.quarantine` extended attribute is present on the bundle.
+    public func hasQuarantineAttribute(at bundleURL: URL) -> Bool {
+        getxattr(bundleURL.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) >= 0
+    }
+
+    /// Recursively removes `com.apple.quarantine` extended attribute from the bundle.
+    public func clearQuarantineAttribute(at bundleURL: URL) throws {
+        let output = try processRunner.run(
+            executablePath: "/usr/bin/xattr",
+            arguments: ["-dr", "com.apple.quarantine", bundleURL.standardizedFileURL.path]
+        )
+        if !output.succeeded {
+            throw ItemVisibilityError.chflagsFailed(
+                bundleURL.path,
+                output.stderr.isEmpty ? "xattr failed (exit \(output.exitCode))." : output.stderr
             )
         }
     }

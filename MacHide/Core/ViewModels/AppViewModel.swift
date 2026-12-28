@@ -44,9 +44,12 @@ public final class AppViewModel: ObservableObject {
     @Published public var duplicateGroups: [DuplicateGroup] = []
     @Published public var systemPlugins: [SystemPluginItem] = []
     @Published public var browserExtensions: [BrowserExtensionItem] = []
+    @Published public var spaceLensEntries: [SpaceLensEntry] = []
+    @Published public var smartScanReport: SmartScanReport?
     @Published public var healthSnapshot: SystemHealthSnapshot?
     @Published public var largeFilesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
     @Published public var duplicatesScanURL: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+    @Published public var spaceLensURL: URL = FileManager.default.homeDirectoryForCurrentUser
     @Published public var isScanning: Bool = false
     @Published public var isScanningApps: Bool = false
     @Published public var isScanningOrphans: Bool = false
@@ -56,6 +59,8 @@ public final class AppViewModel: ObservableObject {
     @Published public var isScanningDuplicates: Bool = false
     @Published public var isScanningPlugins: Bool = false
     @Published public var isScanningExtensions: Bool = false
+    @Published public var isScanningSpaceLens: Bool = false
+    @Published public var isRunningSmartScan: Bool = false
     @Published public var isPerformingOperation: Bool = false
     @Published public var operationProgressText: String?
     @Published public var statusBannerMessage: String?
@@ -774,11 +779,18 @@ public final class AppViewModel: ObservableObject {
         let app = installedApps[idx]
         let service = uninstallerService
         Task { [weak self] in
-            let items = await Task.detached(priority: .userInitiated) {
-                service.scanAssociatedItems(for: app)
+            let (items, sig, quarantined) = await Task.detached(priority: .userInitiated) {
+                (
+                    service.scanAssociatedItems(for: app),
+                    service.inspectCodeSignature(at: app.bundleURL),
+                    service.hasQuarantineAttribute(at: app.bundleURL)
+                )
             }.value
             guard let self, let currentIdx = self.installedApps.firstIndex(where: { $0.id == appID }) else { return }
             self.installedApps[currentIdx].associatedItems = items
+            self.installedApps[currentIdx].signingStatus = sig.status
+            self.installedApps[currentIdx].signingAuthority = sig.authority
+            self.installedApps[currentIdx].hasQuarantineAttribute = quarantined
             self.installedApps[currentIdx].hasScannedLeftovers = true
             self.installedApps[currentIdx].isRunning = service.isAppRunning(
                 bundleIdentifier: app.bundleIdentifier,
@@ -1483,6 +1495,144 @@ public final class AppViewModel: ObservableObject {
                 errorDetails: result.succeeded ? [] : [result.message]
             ))
             self.showBanner(result.message, isError: !result.succeeded)
+        }
+    }
+
+    // MARK: - Code Quarantine, Space Lens & Smart Scan
+
+    public func requestClearQuarantine(for app: InstalledAppInfo) {
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Clear Gatekeeper Quarantine for \(app.name)?",
+            message: "This removes 'com.apple.quarantine' from '\(app.bundleURL.lastPathComponent)' so macOS stops blocking it as damaged/unverified.",
+            confirmButtonTitle: "Clear Quarantine",
+            onConfirm: { [weak self] in
+                self?.performClearQuarantine(for: app)
+            }
+        )
+    }
+
+    private func performClearQuarantine(for app: InstalledAppInfo) {
+        let service = uninstallerService
+        isPerformingOperation = true
+        Task { [weak self] in
+            let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try service.clearQuarantineAttribute(at: app.bundleURL) }
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            switch result {
+            case .success:
+                if let idx = self.installedApps.firstIndex(where: { $0.id == app.id }) {
+                    self.installedApps[idx].hasQuarantineAttribute = false
+                }
+                self.recordActivity(ActivityRecord(
+                    operationType: .clearQuarantine,
+                    summary: "Cleared Gatekeeper quarantine for '\(app.name)'",
+                    targetPaths: [app.bundleURL.path],
+                    outcome: .succeeded
+                ))
+                self.showBanner("Cleared quarantine attribute for '\(app.name)'.", isError: false)
+            case .failure(let error):
+                self.showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
+
+    public func scanSpaceLens() {
+        guard !isScanningSpaceLens else { return }
+        isScanningSpaceLens = true
+        let targetURL = spaceLensURL
+        let service = junkCleanerService
+        Task { [weak self] in
+            let entries = await Task.detached(priority: .userInitiated) {
+                service.scanSpaceLens(in: targetURL)
+            }.value
+            guard let self else { return }
+            self.spaceLensEntries = entries
+            self.isScanningSpaceLens = false
+        }
+    }
+
+    public func requestRemoveSpaceLensEntry(_ entry: SpaceLensEntry) {
+        let sizeText = ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file)
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Move '\(entry.name)' to Trash?",
+            message: "This will move '\(entry.url.path)' (\(sizeText)) to the Trash.",
+            confirmButtonTitle: "Move to Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                guard let self else { return }
+                do {
+                    try FileManager.default.trashItem(at: entry.url, resultingItemURL: nil)
+                    self.spaceLensEntries.removeAll { $0.id == entry.id }
+                    self.showBanner("Moved '\(entry.name)' (\(sizeText)) to Trash.", isError: false)
+                } catch {
+                    self.showBanner(error.localizedDescription, isError: true)
+                }
+            }
+        )
+    }
+
+    public func runSmartScan() {
+        guard !isRunningSmartScan else { return }
+        isRunningSmartScan = true
+        let junkService = junkCleanerService
+        let appService = uninstallerService
+        Task { [weak self] in
+            let report = await Task.detached(priority: .userInitiated) {
+                junkService.runSmartScan(uninstallerService: appService)
+            }.value
+            guard let self else { return }
+            self.smartScanReport = report
+            self.isRunningSmartScan = false
+        }
+    }
+
+    public func requestCleanSmartScan() {
+        guard let report = smartScanReport, report.totalReclaimableBytes > 0 else { return }
+        let sizeText = ByteCountFormatter.string(fromByteCount: report.totalReclaimableBytes, countStyle: .file)
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Clean \(sizeText) via Smart Scan?",
+            message: "This will move \(report.junkItems.filter(\.isSelected).count) cache/log item(s), \(report.orphanedLeftovers.count) orphaned leftover(s), and \(report.oldInstallers.count) installer(s) to the Trash.",
+            confirmButtonTitle: "Clean All Safe Items",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performCleanSmartScan(report)
+            }
+        )
+    }
+
+    private func performCleanSmartScan(_ report: SmartScanReport) {
+        let junkService = junkCleanerService
+        let appService = uninstallerService
+        isPerformingOperation = true
+        operationProgressText = "Running Smart Scan cleanup..."
+        Task { [weak self] in
+            let (totalFreed, totalCleaned, failures) = await Task.detached(priority: .userInitiated) {
+                let r1 = junkService.cleanJunk(report.junkItems.filter(\.isSelected))
+                let r2 = appService.cleanOrphanedLeftovers(report.orphanedLeftovers)
+                let r3 = junkService.removeLargeFiles(report.oldInstallers)
+                return (
+                    r1.bytesFreed + r2.bytesFreed + r3.bytesFreed,
+                    r1.trashedPaths.count + r2.trashedPaths.count + r3.trashedPaths.count,
+                    r1.failures + r2.failures + r3.failures
+                )
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            let sizeText = ByteCountFormatter.string(fromByteCount: totalFreed, countStyle: .file)
+            let summary = "Smart Scan cleaned \(totalCleaned) item(s) (\(sizeText) freed)\(failures.isEmpty ? "" : ", \(failures.count) failed")"
+            self.recordActivity(ActivityRecord(
+                operationType: .smartClean,
+                summary: summary,
+                targetPaths: ["Smart Scan"],
+                outcome: failures.isEmpty ? .succeeded : .partialFailure,
+                errorDetails: failures.map { "\($0.path): \($0.reason)" }
+            ))
+            self.smartScanReport = nil
+            self.runSmartScan()
+            self.showBanner(summary, isError: !failures.isEmpty)
         }
     }
 }

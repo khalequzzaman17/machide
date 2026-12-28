@@ -9,10 +9,22 @@ MacHide is a native macOS utility built with **Swift** and **SwiftUI** (MVVM arc
 ## Features
 
 - **Dark-Mode Native macOS UI:** Built with SwiftUI `NavigationSplitView`, rounded cards, SF Symbols, and native macOS dialogs.
-- **Dashboard:**
+- **Dashboard & Smart Scan:**
   - Displays total scanned items, hidden files, hidden folders, visible files, visible folders, and current Finder `AppleShowAllFiles` status.
-  - Global Finder visibility controls (**Show All Hidden Items**, **Hide All Hidden Items**, **Refresh Finder**).
-  - Directory quick actions (**Show/Hide Hidden Files Only**, **Show/Hide Hidden Folders Only**).
+  - Global Finder visibility controls (**Show All Hidden Items**, **Hide All Hidden Items**, **Refresh Finder**, **Arrange Icons** by name).
+  - **Smart Scan** one-click checkup across System & Dev Junk, Orphaned Leftovers, and Downloads Installers.
+  - Directory quick actions (**Show Hidden Files/Folders Only**, **Hide Visible Files/Folders Only**).
+- **App Uninstaller, Orphaned Leftovers & Plugins:**
+  - Discovers installed `.app` bundles (with drag-and-drop support), Mach-O architecture (`Apple Silicon` / `Universal` / `Intel`), code signature status, and Gatekeeper `com.apple.quarantine` inspection/removal.
+  - Scans `Application Support`, `Containers`, `Group Containers`, `Preferences`, `Caches`, `HTTPStorages`, `Saved State`, `WebKit`, `Logs`, `LaunchAgents`/`Daemons`, `Cookies`, and `/var/db/receipts` (`.bom` via `lsbom`).
+  - Supports **Quit & Uninstall** (moves to Trash with optional admin elevation), **Reset App**, **Orphaned Leftovers** cleanup, and **System Plugins** (`Audio Plug-Ins`, `PreferencePanes`, `QuickLook`).
+- **Junk & Space (Cleaner, Large Files, Duplicates, Space Lens):**
+  - Cleans User Caches, Logs, Xcode DerivedData, SwiftPM/Homebrew/npm/Composer caches, and Trash.
+  - Finds large files & `.dmg`/`.pkg`/`.iso` installers, SHA-256 verified **Duplicate Files**, and visual **Space Lens** folder size breakdowns.
+- **Background Agents & Maintenance Toolkit:**
+  - Manages `LaunchAgents` and `LaunchDaemons` (`launchctl` enable/disable/remove), Browser & IDE Extensions (`Chrome`, `Arc`, `Brave`, `Edge`, `VS Code`, `Cursor`), and one-click macOS maintenance (`Flush DNS`, `Rebuild LaunchServices`, `Reset Icon Cache`, `Reindex Spotlight`).
+- **Menu Bar Health Monitor & CLI Companion (`machide-cli`):**
+  - Live Disk Free, RAM usage, Running Apps quitter, and quick actions in the Menu Bar, plus `machide` CLI commands (`status`, `global`, `hide`, `show`, `apps`, `uninstall`, `orphans`, `agents`, `arrange-finder`).
 - **File Explorer:**
   - Browse local directories, navigate parent/child folders, search in real time, and filter by `All`, `Files`, `Folders`, `Hidden`, or `Visible`.
   - Multi-select items with batch Hide/Show actions, context menu (`Hide`, `Show`, `Rename to Unhide...`, `Reveal in Finder`), and drag-and-drop support.

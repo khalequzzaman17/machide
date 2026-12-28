@@ -78,6 +78,16 @@ public enum AppArchitecture: String, Codable, Sendable {
     case unknown = "Unknown"
 }
 
+/// Code-signing classification for an installed macOS app.
+public enum AppSigningStatus: String, Codable, Sendable {
+    case appleSystem = "Apple System"
+    case appStore = "App Store"
+    case developerID = "Developer ID"
+    case adHoc = "Ad-hoc Signed"
+    case unsigned = "Unsigned"
+    case unknown = "Unknown"
+}
+
 /// Metadata and discovered leftovers for an installed macOS `.app` bundle.
 public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
     public let id: String
@@ -88,6 +98,9 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
     public let bundleSize: Int64
     public let lastUsedDate: Date?
     public let architecture: AppArchitecture
+    public var signingStatus: AppSigningStatus
+    public var signingAuthority: String?
+    public var hasQuarantineAttribute: Bool
     public let isSystemApp: Bool
     public var isRunning: Bool
     public var associatedItems: [AppAssociatedItem]
@@ -126,6 +139,9 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         bundleSize: Int64,
         lastUsedDate: Date? = nil,
         architecture: AppArchitecture = .unknown,
+        signingStatus: AppSigningStatus = .unknown,
+        signingAuthority: String? = nil,
+        hasQuarantineAttribute: Bool = false,
         isSystemApp: Bool,
         isRunning: Bool,
         associatedItems: [AppAssociatedItem] = [],
@@ -139,6 +155,9 @@ public struct InstalledAppInfo: Identifiable, Hashable, Sendable {
         self.bundleSize = bundleSize
         self.lastUsedDate = lastUsedDate
         self.architecture = architecture
+        self.signingStatus = signingStatus
+        self.signingAuthority = signingAuthority
+        self.hasQuarantineAttribute = hasQuarantineAttribute
         self.isSystemApp = isSystemApp
         self.isRunning = isRunning
         self.associatedItems = associatedItems

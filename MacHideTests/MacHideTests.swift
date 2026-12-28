@@ -894,6 +894,38 @@ public final class MacHideTestSuite {
         try expectTrue(health.diskTotalBytes > 0)
     }
 
+    // 28. Space Lens & Smart Scan
+    func testSpaceLensAndSmartScan() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let root = try makeFolder("SpaceRoot")
+        _ = try makeFile("SpaceRoot/BigFolder/data.bin", contents: String(repeating: "X", count: 3000))
+        _ = try makeFile("SpaceRoot/SmallFile.txt", contents: String(repeating: "Y", count: 1000))
+
+        let cleaner = JunkCleanerService()
+        let entries = cleaner.scanSpaceLens(in: root)
+        try expectEqual(entries.count, 2)
+        try expectEqual(entries[0].name, "BigFolder")
+        try expectTrue(entries[0].isDirectory)
+        try expectTrue(entries[0].shareOfParent > 0.7)
+
+        let fakeHome = try makeFolder("SmartHome")
+        _ = try makeFile("SmartHome/Library/Caches/com.demo.cache/item.dat", contents: "cache")
+        _ = try makeFile("SmartHome/Downloads/Installer.dmg", contents: "dmg")
+        let report = cleaner.runSmartScan(uninstallerService: AppUninstallerService(), homeDirectory: fakeHome)
+        try expectTrue(report.junkBytes > 0)
+        try expectTrue(report.installersBytes > 0)
+    }
+
+    // 29. Code Signature & Gatekeeper Quarantine inspection
+    func testCodeSignatureAndQuarantineInspection() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+        let dummyApp = try makeFolder("Unsigned.app")
+        let uninstaller = AppUninstallerService()
+        let sig = uninstaller.inspectCodeSignature(at: dummyApp)
+        try expectEqual(sig.status, .unsigned)
+        try expectFalse(uninstaller.hasQuarantineAttribute(at: dummyApp))
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -923,7 +955,9 @@ public final class MacHideTestSuite {
             ("testSystemPluginsDiscovery", testSystemPluginsDiscovery),
             ("testMachOArchitectureDetection", testMachOArchitectureDetection),
             ("testDuplicateFilesScanner", testDuplicateFilesScanner),
-            ("testExtensionsAndHealthSnapshot", testExtensionsAndHealthSnapshot)
+            ("testExtensionsAndHealthSnapshot", testExtensionsAndHealthSnapshot),
+            ("testSpaceLensAndSmartScan", testSpaceLensAndSmartScan),
+            ("testCodeSignatureAndQuarantineInspection", testCodeSignatureAndQuarantineInspection)
         ]
 
         var passed = 0

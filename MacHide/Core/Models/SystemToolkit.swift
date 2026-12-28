@@ -154,3 +154,58 @@ public enum MaintenanceTaskKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
+
+/// Top-level child item in a Space Lens directory breakdown.
+public struct SpaceLensEntry: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let url: URL
+    public let name: String
+    public let size: Int64
+    public let shareOfParent: Double
+    public let isDirectory: Bool
+
+    public init(url: URL, size: Int64, shareOfParent: Double, isDirectory: Bool) {
+        self.id = url.standardizedFileURL.path
+        self.url = url
+        self.name = url.lastPathComponent
+        self.size = size
+        self.shareOfParent = shareOfParent
+        self.isDirectory = isDirectory
+    }
+}
+
+/// Unified Smart Scan report combining Junk, Orphaned Leftovers, and Old Installers.
+public struct SmartScanReport: Sendable {
+    public let junkItems: [JunkItem]
+    public let orphanedLeftovers: [OrphanedLeftoverItem]
+    public let oldInstallers: [LargeFileItem]
+    public let scannedAt: Date
+
+    public var junkBytes: Int64 {
+        junkItems.filter(\.isSelected).reduce(0) { $0 + $1.size }
+    }
+
+    public var orphanedBytes: Int64 {
+        orphanedLeftovers.reduce(0) { $0 + $1.size }
+    }
+
+    public var installersBytes: Int64 {
+        oldInstallers.reduce(0) { $0 + $1.size }
+    }
+
+    public var totalReclaimableBytes: Int64 {
+        junkBytes + orphanedBytes + installersBytes
+    }
+
+    public init(
+        junkItems: [JunkItem],
+        orphanedLeftovers: [OrphanedLeftoverItem],
+        oldInstallers: [LargeFileItem],
+        scannedAt: Date = Date()
+    ) {
+        self.junkItems = junkItems
+        self.orphanedLeftovers = orphanedLeftovers
+        self.oldInstallers = oldInstallers
+        self.scannedAt = scannedAt
+    }
+}
