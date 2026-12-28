@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
-APP_NAME="MacHide"
+APP_NAME="MacPulse"
 VERSION="1.0.0"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"
 DMG_STAGING="$BUILD_DIR/dmg_staging"
@@ -62,7 +62,7 @@ build_arch() {
     -o "$OBJ_DIR/$APP_NAME" \
     "${APP_SOURCES[@]}"
 
-  echo "Compiling machide-cli ($ARCH)..."
+  echo "Compiling macpulse-cli ($ARCH)..."
   swiftc \
     -O \
     -target "$TARGET" \
@@ -71,7 +71,7 @@ build_arch() {
     -L "$OBJ_DIR" \
     -lMacHideCore \
     -Xlinker -rpath -Xlinker "@executable_path/../Frameworks" \
-    -o "$OBJ_DIR/machide-cli" \
+    -o "$OBJ_DIR/macpulse-cli" \
     "$ROOT_DIR/MacHideCLI/main.swift"
 }
 
@@ -90,15 +90,15 @@ lipo -create \
   -output "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
 
 lipo -create \
-  "$BUILD_DIR/obj/arm64/machide-cli" \
-  "$BUILD_DIR/obj/x86_64/machide-cli" \
-  -output "$APP_BUNDLE/Contents/MacOS/machide-cli"
+  "$BUILD_DIR/obj/arm64/macpulse-cli" \
+  "$BUILD_DIR/obj/x86_64/macpulse-cli" \
+  -output "$APP_BUNDLE/Contents/MacOS/macpulse-cli"
 
 echo "Copying Info.plist..."
 sed \
   -e 's/$(DEVELOPMENT_LANGUAGE)/en/g' \
   -e "s/\$(EXECUTABLE_NAME)/$APP_NAME/g" \
-  -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/com.machide.app/g' \
+  -e 's/$(PRODUCT_BUNDLE_IDENTIFIER)/com.macpulse.app/g' \
   "$ROOT_DIR/MacHide/Info.plist" > "$APP_BUNDLE/Contents/Info.plist"
 
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
@@ -133,7 +133,7 @@ rm -rf "$DMG_STAGING" "$BUILD_DIR/obj" "$ICONSET_TMP"
 
 if [[ "${1:-}" == "--install" ]]; then
   echo "Installing $APP_NAME.app to /Applications (removing any previous copies)..."
-  rm -rf "/Applications/${APP_NAME}.app" "$HOME/Applications/${APP_NAME}.app"
+  rm -rf "/Applications/${APP_NAME}.app" "$HOME/Applications/${APP_NAME}.app" "/Applications/MacHide.app" "$HOME/Applications/MacHide.app"
   cp -R "$APP_BUNDLE" "/Applications/${APP_NAME}.app"
   rm -rf "$APP_BUNDLE"
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/${APP_NAME}.app" || true

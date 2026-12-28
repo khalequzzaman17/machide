@@ -17,12 +17,12 @@ struct AboutView: View {
             }
 
             VStack(spacing: 4) {
-                Text("MacHide")
+                Text("MacPulse")
                     .font(.title.weight(.bold))
-                Text("Version 1.0.0 (macOS 13.0+)")
+                Text("Version 2.0.0 (macOS 13.0+)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Native macOS File & Folder Visibility Manager")
+                Text("macOS System Health, Uninstaller, Cleaner & Visibility Suite")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

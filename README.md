@@ -1,6 +1,6 @@
-# MacHide — Native macOS File & Folder Visibility Manager
+# MacPulse — macOS System Health, Uninstaller, Cleaner & Visibility Suite
 
-MacHide is a native macOS utility built with **Swift** and **SwiftUI** (MVVM architecture, minimum deployment target **macOS 13.0**) for managing hidden and visible files and folders safely across your Mac.
+MacPulse (evolved from MacHide) is a native macOS utility built with **Swift** and **SwiftUI** (MVVM architecture, minimum deployment target **macOS 13.0**) combining complete **App Uninstallation**, **Junk & Space Management**, **Background Agents & Homebrew Control**, **macOS Maintenance**, and **File/Folder Visibility Management**.
 
 > **Important Security Note:** Hiding a file or folder via BSD flags (`chflags hidden`) or dot-prefixing only conceals it from standard Finder and directory views. **Hiding is not encryption or password protection.**
 

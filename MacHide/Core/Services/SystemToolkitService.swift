@@ -448,7 +448,7 @@ public final class SystemToolkitService: @unchecked Sendable {
         let mins = (Int(health.uptimeSeconds) % 3600) / 60
 
         var lines: [String] = [
-            "# MacHide Diagnostic Report",
+            "# MacPulse Diagnostic Report",
             "",
             "- **Generated:** \(ISO8601DateFormatter().string(from: Date()))",
             "- **macOS Version:** \(ProcessInfo.processInfo.operatingSystemVersionString)",

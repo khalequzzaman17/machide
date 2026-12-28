@@ -8,31 +8,59 @@ struct SidebarView: View {
     let historyCount: Int
 
     var body: some View {
-        List(SidebarItem.allCases, selection: $selection) { item in
-            HStack {
-                Label(item.rawValue, systemImage: item.systemImage)
-                    .font(.body.weight(.medium))
-                Spacer()
-                if item == .hiddenItems && hiddenCount > 0 {
-                    Text("\(hiddenCount)")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.orange.opacity(0.2), in: Capsule())
-                        .foregroundStyle(.orange)
-                } else if item == .activityHistory && historyCount > 0 {
-                    Text("\(historyCount)")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.2), in: Capsule())
-                        .foregroundStyle(.secondary)
-                }
+        List(selection: $selection) {
+            Section("Overview") {
+                sidebarRow(.dashboard)
             }
-            .tag(item)
+
+            Section("Cleanup & Apps") {
+                sidebarRow(.appUninstaller)
+                sidebarRow(.junkCleaner)
+            }
+
+            Section("System & Maintenance") {
+                sidebarRow(.backgroundAgents)
+                sidebarRow(.maintenance)
+            }
+
+            Section("Visibility & Files") {
+                sidebarRow(.fileExplorer)
+                sidebarRow(.hiddenItems)
+                sidebarRow(.bulkOperations)
+            }
+
+            Section("App") {
+                sidebarRow(.activityHistory)
+                sidebarRow(.settings)
+            }
         }
         .listStyle(.sidebar)
-        .navigationTitle("MacHide")
+        .navigationTitle("MacPulse")
+    }
+
+    @ViewBuilder
+    private func sidebarRow(_ item: SidebarItem) -> some View {
+        HStack {
+            Label(item.rawValue, systemImage: item.systemImage)
+                .font(.body.weight(.medium))
+            Spacer()
+            if item == .hiddenItems && hiddenCount > 0 {
+                Text("\(hiddenCount)")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange.opacity(0.2), in: Capsule())
+                    .foregroundStyle(.orange)
+            } else if item == .activityHistory && historyCount > 0 {
+                Text("\(historyCount)")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.secondary.opacity(0.2), in: Capsule())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .tag(item)
     }
 }
 

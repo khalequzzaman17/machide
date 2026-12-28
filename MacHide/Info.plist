@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>MacHide</string>
+	<string>MacPulse</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -27,7 +27,7 @@
 	<key>LSUIElement</key>
 	<false/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>MacHide uses Finder automation to keep Finder icon views arranged serially by name after hiding or showing items.</string>
+	<string>MacPulse uses Finder automation to keep Finder icon views arranged serially by name after hiding or showing items.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Khalequzzaman. All rights reserved.</string>
 	<key>NSPrincipalClass</key>
@@ -38,12 +38,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Hide with MacHide</string>
+				<string>Hide with MacPulse</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>hideItems</string>
 			<key>NSPortName</key>
-			<string>MacHide</string>
+			<string>MacPulse</string>
 			<key>NSSendFileTypes</key>
 			<array>
 				<string>public.item</string>
@@ -53,12 +53,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Unhide with MacHide</string>
+				<string>Unhide with MacPulse</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>unhideItems</string>
 			<key>NSPortName</key>
-			<string>MacHide</string>
+			<string>MacPulse</string>
 			<key>NSSendFileTypes</key>
 			<array>
 				<string>public.item</string>

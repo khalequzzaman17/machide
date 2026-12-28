@@ -69,13 +69,13 @@ struct MacHideApp: App {
         .windowStyle(.titleBar)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About MacHide") {
+                Button("About MacPulse") {
                     NSApplication.shared.activate(ignoringOtherApps: true)
                     openWindow(id: "about")
                 }
             }
             CommandGroup(replacing: .newItem) {}
-            CommandMenu("Visibility") {
+            CommandMenu("Controls") {
                 Button("Rescan Current Folder") {
                     appViewModel.scanCurrentDirectory()
                 }
@@ -100,7 +100,7 @@ struct MacHideApp: App {
             }
         }
 
-        MenuBarExtra("MacHide", systemImage: appViewModel.finderShowAllFiles ? "eye.fill" : "eye.slash.fill") {
+        MenuBarExtra("MacPulse", systemImage: "waveform.path.ecg") {
             Text("Finder: \(appViewModel.finderShowAllFiles ? "Showing All Hidden" : "Standard")")
             if !appViewModel.folderRules.isEmpty {
                 Text("Watched Folder Rules: \(appViewModel.folderRules.count)")
@@ -188,22 +188,22 @@ struct MacHideApp: App {
 
             Divider()
 
-            Button("Open MacHide") {
+            Button("Open MacPulse") {
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 openWindow(id: "main")
             }
 
-            Button("About MacHide") {
+            Button("About MacPulse") {
                 NSApplication.shared.activate(ignoringOtherApps: true)
                 openWindow(id: "about")
             }
 
-            Button("Quit MacHide") {
+            Button("Quit MacPulse") {
                 NSApplication.shared.terminate(nil)
             }
         }
 
-        Window("About MacHide", id: "about") {
+        Window("About MacPulse", id: "about") {
             AboutView()
         }
         .windowResizability(.contentSize)

@@ -10,8 +10,8 @@ struct DashboardView: View {
     @ObservedObject var viewModel: AppViewModel
     @StateObject private var options = DashboardOptionsState()
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 185, maximum: 260), spacing: 14)
+    private let healthColumns = [
+        GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 14)
     ]
 
     var body: some View {
@@ -19,67 +19,21 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 22) {
                 headerSection
 
-                LazyVGrid(columns: columns, spacing: 14) {
-                    StatCardView(
-                        title: "Total Scanned",
-                        value: "\(viewModel.scanSummary.totalItems)",
-                        subtitle: viewModel.currentDirectoryURL.lastPathComponent,
-                        systemImage: "doc.text.magnifyingglass",
-                        accentColor: .blue
-                    )
-                    StatCardView(
-                        title: "Hidden Files",
-                        value: "\(viewModel.scanSummary.hiddenFilesCount)",
-                        subtitle: "BSD flag or dot-prefixed",
-                        systemImage: "eye.slash.fill",
-                        accentColor: .orange
-                    )
-                    StatCardView(
-                        title: "Hidden Folders",
-                        value: "\(viewModel.scanSummary.hiddenFoldersCount)",
-                        subtitle: "Directories hidden from view",
-                        systemImage: "folder.fill.badge.minus",
-                        accentColor: .purple
-                    )
-                    StatCardView(
-                        title: "Visible Files",
-                        value: "\(viewModel.scanSummary.visibleFilesCount)",
-                        subtitle: "Standard visible files",
-                        systemImage: "doc.fill",
-                        accentColor: .green
-                    )
-                    StatCardView(
-                        title: "Visible Folders",
-                        value: "\(viewModel.scanSummary.visibleFoldersCount)",
-                        subtitle: "Standard visible folders",
-                        systemImage: "folder.fill",
-                        accentColor: .teal
-                    )
-                    StatCardView(
-                        title: "Finder Status",
-                        value: viewModel.finderShowAllFiles ? "Showing All" : "Standard",
-                        subtitle: "AppleShowAllFiles = \(viewModel.finderShowAllFiles ? "YES" : "NO")",
-                        systemImage: viewModel.finderShowAllFiles ? "eye.fill" : "eye.slash.fill",
-                        accentColor: viewModel.finderShowAllFiles ? .cyan : .indigo
-                    )
-                    StatCardView(
-                        title: "Space Freed",
-                        value: ByteCountFormatter.string(fromByteCount: viewModel.settings.totalBytesFreed, countStyle: .file),
-                        subtitle: "Lifetime cleaned by MacHide",
-                        systemImage: "sparkles",
-                        accentColor: .mint
-                    )
-                }
+                systemHealthGrid
+
+                smartScanCard
+
+                quickToolsStrip
 
                 globalFinderCard
-                smartScanCard
+
                 directoryQuickActionsCard
 
                 SafetyBannerView(
-                    title: "Visibility Is Not Encryption",
-                    message: "Hiding a file or folder via BSD flags (chflags hidden) or dot-prefixing only conceals it from standard Finder and directory views. It does not encrypt, password-protect, or restrict read access.",
-                    systemImage: "lock.open.trianglebadge.exclamationmark",
-                    tint: .yellow
+                    title: "Safe Trash & Visibility",
+                    message: "MacPulse moves uninstalled apps, leftovers, and junk to Trash for recovery (unless you choose Secure Shred). Hiding files via BSD flags or dot-prefixing is not encryption.",
+                    systemImage: "shield.checkered",
+                    tint: .blue
                 )
             }
             .padding(24)
@@ -90,101 +44,74 @@ struct DashboardView: View {
     private var headerSection: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Visibility Dashboard")
+                Text("MacPulse Overview")
                     .font(.largeTitle.weight(.bold))
-                Text("Scanning: \(viewModel.currentDirectoryURL.path)")
-                    .font(.caption)
+                Text("macOS System Health, App Uninstaller, Junk Cleaner & Visibility Suite")
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
             }
 
             Spacer()
 
             Button {
-                if let url = FolderPicker.chooseFolder(initialURL: viewModel.currentDirectoryURL, title: "Choose Scan Directory") {
-                    viewModel.navigateTo(url)
-                }
+                viewModel.showCommandPalette = true
             } label: {
-                Label("Choose Folder", systemImage: "folder.badge.gearshape")
+                Label("Commands (⌘K)", systemImage: "command")
             }
             .buttonStyle(.bordered)
 
             Button {
+                viewModel.refreshHealthSnapshot()
                 viewModel.refreshFinderStatus()
                 viewModel.scanCurrentDirectory()
             } label: {
-                Label("Rescan", systemImage: "arrow.clockwise")
+                Label("Refresh All", systemImage: "arrow.clockwise")
             }
             .buttonStyle(.borderedProminent)
             .disabled(viewModel.isScanning)
         }
     }
 
-    private var globalFinderCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Global Finder Visibility")
-                        .font(.headline)
-                    Text("Controls macOS Finder & Open/Save dialog visibility (`AppleShowAllFiles`) for all existing and future items, even after MacHide is closed.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    viewModel.arrangeFinderIconsManually()
-                } label: {
-                    Label("Arrange Icons", systemImage: "square.grid.3x3")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Organize open Finder Icon View windows serially by name")
+    private var systemHealthGrid: some View {
+        let freeDisk = viewModel.healthSnapshot.map { ByteCountFormatter.string(fromByteCount: $0.diskFreeBytes, countStyle: .file) } ?? "—"
+        let totalDisk = viewModel.healthSnapshot.map { ByteCountFormatter.string(fromByteCount: $0.diskTotalBytes, countStyle: .file) } ?? "—"
+        let usedRAM = viewModel.healthSnapshot.map { ByteCountFormatter.string(fromByteCount: Int64($0.memoryUsedBytes), countStyle: .memory) } ?? "—"
+        let totalRAM = viewModel.healthSnapshot.map { ByteCountFormatter.string(fromByteCount: Int64($0.memoryTotalBytes), countStyle: .memory) } ?? "—"
+        let cpuLoad = viewModel.healthSnapshot.map { String(format: "CPU Load: %.2f", $0.cpuLoad1Min) } ?? "Checking CPU..."
 
-                Button {
-                    viewModel.refreshFinderManually()
-                } label: {
-                    Label("Refresh Finder", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
+        let batteryValue = viewModel.batteryHealth.map { "\($0.maxCapacityPercent)% Health" } ?? "Desktop / AC"
+        let batterySub = viewModel.batteryHealth.map { "\($0.currentChargePercent)% • \($0.cycleCount) cycles" } ?? "Always connected"
 
-            HStack(spacing: 12) {
-                Button {
-                    viewModel.setGlobalFinderVisibility(true)
-                } label: {
-                    Label(
-                        viewModel.finderShowAllFiles ? "Show All Hidden Items (Active)" : "Show All Hidden Items",
-                        systemImage: viewModel.finderShowAllFiles ? "checkmark.circle.fill" : "eye.fill"
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(viewModel.finderShowAllFiles ? .green : .gray.opacity(0.35))
-                .controlSize(.large)
-                .disabled(viewModel.isPerformingOperation)
-
-                Button {
-                    viewModel.setGlobalFinderVisibility(false)
-                } label: {
-                    Label(
-                        !viewModel.finderShowAllFiles ? "Hide All Hidden Items (Active)" : "Hide All Hidden Items",
-                        systemImage: !viewModel.finderShowAllFiles ? "checkmark.circle.fill" : "eye.slash.fill"
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(!viewModel.finderShowAllFiles ? .orange : .gray.opacity(0.35))
-                .controlSize(.large)
-                .disabled(viewModel.isPerformingOperation)
-            }
+        return LazyVGrid(columns: healthColumns, spacing: 14) {
+            StatCardView(
+                title: "Disk Available",
+                value: freeDisk,
+                subtitle: "of \(totalDisk) total",
+                systemImage: "internaldrive.fill",
+                accentColor: .blue
+            )
+            StatCardView(
+                title: "Memory Used",
+                value: usedRAM,
+                subtitle: "of \(totalRAM) • \(cpuLoad)",
+                systemImage: "memorychip.fill",
+                accentColor: .purple
+            )
+            StatCardView(
+                title: "Battery & Power",
+                value: batteryValue,
+                subtitle: batterySub,
+                systemImage: "battery.100.bolt",
+                accentColor: .green
+            )
+            StatCardView(
+                title: "Space Freed",
+                value: ByteCountFormatter.string(fromByteCount: viewModel.settings.totalBytesFreed, countStyle: .file),
+                subtitle: "Lifetime cleaned by MacPulse",
+                systemImage: "sparkles",
+                accentColor: .mint
+            )
         }
-        .padding(18)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-        )
     }
 
     private var smartScanCard: some View {
@@ -257,14 +184,176 @@ struct DashboardView: View {
         )
     }
 
-    private var directoryQuickActionsCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Directory Visibility Actions")
-                    .font(.headline)
-                Text("Apply BSD hidden flags (`chflags hidden` / `chflags nohidden`) to items in the currently scanned folder without renaming them.")
+    private var quickToolsStrip: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Quick Modules")
+                .font(.headline)
+
+            LazyVGrid(columns: healthColumns, spacing: 12) {
+                quickModuleButton(
+                    title: "App Uninstaller",
+                    subtitle: "Apps, Leftovers & Plugins",
+                    systemImage: "trash.slash.fill",
+                    tint: .red
+                ) {
+                    viewModel.selectedSidebarItem = .appUninstaller
+                }
+
+                quickModuleButton(
+                    title: "Junk & Space Lens",
+                    subtitle: "Caches, Duplicates & SSD Map",
+                    systemImage: "sparkles",
+                    tint: .orange
+                ) {
+                    viewModel.selectedSidebarItem = .junkCleaner
+                }
+
+                quickModuleButton(
+                    title: "Background Agents",
+                    subtitle: "LaunchAgents & Daemons",
+                    systemImage: "cpu.fill",
+                    tint: .cyan
+                ) {
+                    viewModel.selectedSidebarItem = .backgroundAgents
+                }
+
+                quickModuleButton(
+                    title: "Maintenance & Brew",
+                    subtitle: "DNS, Extensions & Homebrew",
+                    systemImage: "wrench.and.screwdriver.fill",
+                    tint: .indigo
+                ) {
+                    viewModel.selectedSidebarItem = .maintenance
+                }
+            }
+        }
+    }
+
+    private func quickModuleButton(
+        title: String,
+        subtitle: String,
+        systemImage: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.title2)
+                    .foregroundStyle(tint)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var globalFinderCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Global Finder Visibility")
+                        .font(.headline)
+                    Text("Controls macOS Finder & Open/Save visibility (`AppleShowAllFiles`) and keeps Icon Views arranged serially.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button {
+                    viewModel.arrangeFinderIconsManually()
+                } label: {
+                    Label("Arrange Icons", systemImage: "square.grid.3x3")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    viewModel.refreshFinderManually()
+                } label: {
+                    Label("Refresh Finder", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            HStack(spacing: 12) {
+                Button {
+                    viewModel.setGlobalFinderVisibility(true)
+                } label: {
+                    Label(
+                        viewModel.finderShowAllFiles ? "Show All Hidden Items (Active)" : "Show All Hidden Items",
+                        systemImage: viewModel.finderShowAllFiles ? "checkmark.circle.fill" : "eye.fill"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(viewModel.finderShowAllFiles ? .green : .gray.opacity(0.35))
+                .controlSize(.large)
+                .disabled(viewModel.isPerformingOperation)
+
+                Button {
+                    viewModel.setGlobalFinderVisibility(false)
+                } label: {
+                    Label(
+                        !viewModel.finderShowAllFiles ? "Hide All Hidden Items (Active)" : "Hide All Hidden Items",
+                        systemImage: !viewModel.finderShowAllFiles ? "checkmark.circle.fill" : "eye.slash.fill"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(!viewModel.finderShowAllFiles ? .orange : .gray.opacity(0.35))
+                .controlSize(.large)
+                .disabled(viewModel.isPerformingOperation)
+            }
+        }
+        .padding(18)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var directoryQuickActionsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Folder Visibility Actions")
+                        .font(.headline)
+                    Text("Scanning: \(viewModel.currentDirectoryURL.path) • \(viewModel.scanSummary.totalItems) item(s)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                Button {
+                    if let url = FolderPicker.chooseFolder(initialURL: viewModel.currentDirectoryURL, title: "Choose Scan Directory") {
+                        viewModel.navigateTo(url)
+                    }
+                } label: {
+                    Label("Choose Folder", systemImage: "folder.badge.gearshape")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
 
             HStack(spacing: 18) {

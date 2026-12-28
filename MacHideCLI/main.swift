@@ -152,10 +152,10 @@ struct MacHideCLI {
 
     static func printUsage() {
         print("""
-        MacHide CLI Companion (machide)
+        MacPulse CLI Companion (macpulse-cli)
 
         Usage:
-          machide status                         Show current Finder visibility & saved rules count
+          macpulse status                         Show current Finder visibility & saved rules count
           machide global <show|hide>             Toggle global Finder & Open/Save hidden visibility
           machide hide <path>... [--recursive]   Hide files/folders using BSD UF_HIDDEN flag
           machide show <path>... [--recursive]   Unhide files/folders using BSD UF_HIDDEN flag

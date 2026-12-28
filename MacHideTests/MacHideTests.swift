@@ -1052,7 +1052,7 @@ public final class MacHideTestSuite {
             backgroundAgentsCount: 4,
             totalBytesFreed: 2_097_152
         )
-        try expectTrue(report.contains("# MacHide Diagnostic Report"))
+        try expectTrue(report.contains("# MacPulse Diagnostic Report"))
         try expectTrue(report.contains("Memory Breakdown"))
         try expectTrue(report.contains("Discovered Apps:** 12"))
     }
