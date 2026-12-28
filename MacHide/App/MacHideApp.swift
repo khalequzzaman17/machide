@@ -155,6 +155,19 @@ struct MacHideApp: App {
                 appViewModel.arrangeFinderIconsManually()
             }
 
+            Button("Run Smart Scan") {
+                appViewModel.selectedSidebarItem = .dashboard
+                appViewModel.runSmartScan()
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+            }
+
+            Button("Empty Trash...") {
+                appViewModel.requestEmptyTrash()
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                openWindow(id: "main")
+            }
+
             Button("Open App Uninstaller") {
                 appViewModel.selectedSidebarItem = .appUninstaller
                 NSApplication.shared.activate(ignoringOtherApps: true)

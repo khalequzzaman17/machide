@@ -317,6 +317,20 @@ public final class SystemToolkitService: @unchecked Sendable {
         }
     }
 
+    public func upgradeAllOutdatedHomebrew() -> (succeeded: Bool, message: String) {
+        guard let brew = resolveBrewExecutable() else {
+            return (false, "Homebrew is not installed.")
+        }
+        do {
+            let output = try processRunner.run(executablePath: brew, arguments: ["upgrade"])
+            return output.succeeded
+                ? (true, "Upgraded all outdated Homebrew packages.")
+                : (false, output.stderr.isEmpty ? "Upgrade all failed (exit \(output.exitCode))." : output.stderr)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+    }
+
     public func uninstallHomebrewPackage(_ package: HomebrewPackageItem) -> (succeeded: Bool, message: String) {
         guard let brew = resolveBrewExecutable() else {
             return (false, "Homebrew is not installed.")

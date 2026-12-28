@@ -234,6 +234,18 @@ struct MaintenanceView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 200)
 
+                let outdatedCount = viewModel.homebrewPackages.filter(\.isOutdated).count
+                if outdatedCount > 0 {
+                    Button {
+                        viewModel.upgradeAllHomebrewPackages()
+                    } label: {
+                        Label("Upgrade All (\(outdatedCount))", systemImage: "arrow.up.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(viewModel.isPerformingOperation)
+                }
+
                 Button {
                     viewModel.runBrewCleanup()
                 } label: {

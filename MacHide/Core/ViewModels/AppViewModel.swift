@@ -1710,6 +1710,29 @@ public final class AppViewModel: ObservableObject {
         }
     }
 
+    public func upgradeAllHomebrewPackages() {
+        let service = systemToolkitService
+        isPerformingOperation = true
+        operationProgressText = "Upgrading all outdated Homebrew packages..."
+        Task { [weak self] in
+            let res = await Task.detached(priority: .userInitiated) {
+                service.upgradeAllOutdatedHomebrew()
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.recordActivity(ActivityRecord(
+                operationType: .homebrewOperation,
+                summary: res.message,
+                targetPaths: ["brew upgrade"],
+                outcome: res.succeeded ? .succeeded : .failed,
+                errorDetails: res.succeeded ? [] : [res.message]
+            ))
+            if res.succeeded { self.scanHomebrew() }
+            self.showBanner(res.message, isError: !res.succeeded)
+        }
+    }
+
     public func requestUninstallBrewPackage(_ pkg: HomebrewPackageItem) {
         pendingConfirmation = PendingOperationConfirmation(
             title: "Uninstall Homebrew \(pkg.isCask ? "Cask" : "Formula") '\(pkg.name)'?",
@@ -2000,6 +2023,45 @@ public final class AppViewModel: ObservableObject {
             case .failure(let error):
                 self.showBanner(error.localizedDescription, isError: true)
             }
+        }
+    }
+
+    public func requestEmptyTrash() {
+        pendingConfirmation = PendingOperationConfirmation(
+            title: "Empty Trash?",
+            message: "This will permanently delete all items currently in your Trash. This action cannot be undone.",
+            confirmButtonTitle: "Empty Trash",
+            isDestructiveStyle: true,
+            onConfirm: { [weak self] in
+                self?.performEmptyTrash()
+            }
+        )
+    }
+
+    private func performEmptyTrash() {
+        let cleaner = junkCleanerService
+        isPerformingOperation = true
+        operationProgressText = "Emptying Trash..."
+        Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) {
+                let trashItems = cleaner.scanJunk(includeTrash: true).filter { $0.category == .trash }
+                return cleaner.cleanJunk(trashItems)
+            }.value
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+            self.addBytesFreed(result.bytesFreed)
+            let sizeText = ByteCountFormatter.string(fromByteCount: result.bytesFreed, countStyle: .file)
+            let summary = "Emptied Trash (\(result.trashedPaths.count) item(s), \(sizeText) freed)"
+            self.recordActivity(ActivityRecord(
+                operationType: .cleanJunk,
+                summary: summary,
+                targetPaths: ["~/.Trash"],
+                outcome: result.outcome,
+                errorDetails: result.failures.map { "\($0.path): \($0.reason)" }
+            ))
+            self.refreshHealthSnapshot()
+            self.showBanner(summary, isError: !result.failures.isEmpty)
         }
     }
 }
