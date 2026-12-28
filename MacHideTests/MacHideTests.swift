@@ -990,6 +990,38 @@ public final class MacHideTestSuite {
         try expectTrue(alerts.isEmpty)
     }
 
+    // 32. File Lock (uchg), App Settings Backup (.zip), and CPU/Uptime health
+    func testFileLockAppBackupAndCPULoad() throws {
+        try setUpTempDir(); defer { tearDownTempDir() }
+
+        let lockFile = try makeFile("config.env", contents: "KEY=VAL")
+        try itemService.setLocked(true, at: lockFile, protectedDirectories: [])
+        try expectTrue(itemService.isLocked(at: lockFile))
+        try itemService.setLocked(false, at: lockFile, protectedDirectories: [])
+        try expectFalse(itemService.isLocked(at: lockFile))
+
+        let prefFile = try makeFile("FakePrefs/com.example.demo.plist", contents: "plist")
+        let zipURL = tempRoot.appendingPathComponent("DemoBackup.zip")
+        let app = InstalledAppInfo(
+            name: "Demo",
+            bundleIdentifier: "com.example.demo",
+            version: "1.0",
+            bundleURL: tempRoot.appendingPathComponent("Demo.app"),
+            bundleSize: 100,
+            isSystemApp: false,
+            isRunning: false,
+            associatedItems: [
+                AppAssociatedItem(url: prefFile, category: .preferences, size: 5)
+            ]
+        )
+        let uninstaller = AppUninstallerService()
+        let saved = try uninstaller.backupAppSettings(for: app, destinationURL: zipURL)
+        try expectTrue(FileManager.default.fileExists(atPath: saved.path))
+
+        let snap = SystemToolkitService().captureHealthSnapshot()
+        try expectTrue(snap.uptimeSeconds > 0)
+    }
+
     @MainActor
     public func runAll() -> (passed: Int, failed: [(String, String)]) {
         let tests: [(String, () throws -> Void)] = [
@@ -1023,7 +1055,8 @@ public final class MacHideTestSuite {
             ("testSpaceLensAndSmartScan", testSpaceLensAndSmartScan),
             ("testCodeSignatureAndQuarantineInspection", testCodeSignatureAndQuarantineInspection),
             ("testBatteryHealthHomebrewAndAutoClean", testBatteryHealthHomebrewAndAutoClean),
-            ("testShredderCaskDetectionAndStorageAlerts", testShredderCaskDetectionAndStorageAlerts)
+            ("testShredderCaskDetectionAndStorageAlerts", testShredderCaskDetectionAndStorageAlerts),
+            ("testFileLockAppBackupAndCPULoad", testFileLockAppBackupAndCPULoad)
         ]
 
         var passed = 0

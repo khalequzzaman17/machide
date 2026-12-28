@@ -364,6 +364,14 @@ struct AppUninstallerView: View {
                     }
 
                     Button {
+                        viewModel.backupAppSettings(for: app)
+                    } label: {
+                        Label("Backup Settings", systemImage: "archivebox")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(viewModel.isPerformingOperation || !app.hasScannedLeftovers)
+
+                    Button {
                         viewModel.requestResetApp(app)
                     } label: {
                         Label("Reset App", systemImage: "arrow.counterclockwise")

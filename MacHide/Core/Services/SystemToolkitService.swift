@@ -26,6 +26,9 @@ public final class SystemToolkitService: @unchecked Sendable {
 
         let totalMem = ProcessInfo.processInfo.physicalMemory
         let usedMem = readUsedMemoryBytes()
+        var loadAvg: [Double] = [0]
+        _ = getloadavg(&loadAvg, 1)
+        let uptime = ProcessInfo.processInfo.systemUptime
 
         let runningApps = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
@@ -40,6 +43,8 @@ public final class SystemToolkitService: @unchecked Sendable {
             diskTotalBytes: totalBytes,
             memoryUsedBytes: usedMem,
             memoryTotalBytes: totalMem,
+            cpuLoad1Min: loadAvg[0],
+            uptimeSeconds: uptime,
             runningApps: runningApps
         )
     }

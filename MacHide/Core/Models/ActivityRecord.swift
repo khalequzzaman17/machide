@@ -26,6 +26,9 @@ public struct ActivityRecord: Identifiable, Codable, Equatable, Sendable {
         case homebrewOperation = "Homebrew Package"
         case autoClean = "Auto-Clean Schedule"
         case shredItem = "Secure Shred"
+        case lockItem = "Lock Item"
+        case unlockItem = "Unlock Item"
+        case backupAppSettings = "Backup App Settings"
         case undo = "Undo Operation"
     }
 

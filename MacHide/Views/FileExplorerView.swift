@@ -199,6 +199,22 @@ struct FileExplorerView: View {
             .controlSize(.small)
 
             Button {
+                viewModel.setLockedForItems(urls: selectedItems.map(\.url), lock: true)
+            } label: {
+                Label("Lock", systemImage: "lock.fill")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                viewModel.setLockedForItems(urls: selectedItems.map(\.url), lock: false)
+            } label: {
+                Label("Unlock", systemImage: "lock.open")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
                 viewModel.requestShredItems(urls: selectedItems.map(\.url))
             } label: {
                 Label("Shred", systemImage: "flame.fill")

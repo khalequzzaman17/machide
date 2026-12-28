@@ -846,4 +846,41 @@ public final class AppUninstallerService: @unchecked Sendable {
         }
         return nil
     }
+
+    // MARK: - App Settings Backup (.zip)
+
+    /// Exports an app's Preferences & Application Support items into a `.zip` archive at `destinationURL`.
+    @discardableResult
+    public func backupAppSettings(for app: InstalledAppInfo, destinationURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let backupItems = app.associatedItems.filter {
+            ($0.category == .preferences || $0.category == .applicationSupport) && fm.fileExists(atPath: $0.url.path)
+        }
+        guard !backupItems.isEmpty else {
+            throw ItemVisibilityError.itemNotFound("No Preferences or Application Support files found to back up for \(app.name).")
+        }
+
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("MacHideBackup-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        for item in backupItems {
+            let catFolder = stagingDir.appendingPathComponent(item.category.rawValue, isDirectory: true)
+            try fm.createDirectory(at: catFolder, withIntermediateDirectories: true)
+            let dest = catFolder.appendingPathComponent(item.url.lastPathComponent)
+            try? fm.copyItem(at: item.url, to: dest)
+        }
+
+        let output = try processRunner.run(
+            executablePath: "/usr/bin/ditto",
+            arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", stagingDir.path, destinationURL.path]
+        )
+        guard output.succeeded else {
+            throw ItemVisibilityError.chflagsFailed(
+                destinationURL.path,
+                output.stderr.isEmpty ? "ditto failed (exit \(output.exitCode))." : output.stderr
+            )
+        }
+        return destinationURL
+    }
 }

@@ -87,6 +87,39 @@ public final class ItemVisibilityService: @unchecked Sendable {
         return (statInfo.st_flags & UInt32(UF_HIDDEN)) != 0
     }
 
+    /// Reads whether the BSD `UF_IMMUTABLE` (`uchg`) lock flag is set on the item.
+    public func isLocked(at url: URL) -> Bool {
+        var statInfo = stat()
+        guard lstat(url.path, &statInfo) == 0 else { return false }
+        return (statInfo.st_flags & UInt32(UF_IMMUTABLE)) != 0
+    }
+
+    /// Sets or clears the BSD `UF_IMMUTABLE` (`uchg` / `nouchg`) lock flag on an item.
+    public func setLocked(
+        _ lock: Bool,
+        at url: URL,
+        protectedDirectories: [String] = AppSettings.defaultProtectedDirectories
+    ) throws {
+        let decision = safetyGuard.evaluateVisibilityChange(
+            for: url,
+            protectedDirectories: protectedDirectories,
+            allowProtectedOverride: false
+        )
+        if case .blocked(let reason) = decision {
+            throw ItemVisibilityError.protectedLocation(reason)
+        }
+
+        let flagArg = lock ? "uchg" : "nouchg"
+        let output = try processRunner.run(
+            executablePath: chflagsExecutable,
+            arguments: ["-h", flagArg, url.standardizedFileURL.path]
+        )
+        if !output.succeeded {
+            let errText = output.stderr.isEmpty ? "exit code \(output.exitCode)" : output.stderr
+            throw ItemVisibilityError.chflagsFailed(url.path, errText)
+        }
+    }
+
     /// Determines the full `VisibilityStatus` by checking both BSD `UF_HIDDEN` flag and leading dot.
     public func visibilityStatus(for url: URL) -> VisibilityStatus {
         let hasFlag = (try? hasBSDHiddenFlag(at: url)) ?? false

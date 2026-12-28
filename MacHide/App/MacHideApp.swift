@@ -113,6 +113,9 @@ struct MacHideApp: App {
                 let usedRAM = ByteCountFormatter.string(fromByteCount: Int64(health.memoryUsedBytes), countStyle: .memory)
                 let totalRAM = ByteCountFormatter.string(fromByteCount: Int64(health.memoryTotalBytes), countStyle: .memory)
                 Text("Disk Free: \(freeDisk) • RAM: \(usedRAM)/\(totalRAM)")
+                let hrs = Int(health.uptimeSeconds) / 3600
+                let mins = (Int(health.uptimeSeconds) % 3600) / 60
+                Text(String(format: "CPU Load: %.2f • Uptime: %dh %dm", health.cpuLoad1Min, hrs, mins))
             }
 
             if let batt = appViewModel.batteryHealth {

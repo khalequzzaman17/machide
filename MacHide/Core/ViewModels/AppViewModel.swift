@@ -1864,4 +1864,80 @@ public final class AppViewModel: ObservableObject {
             }
         }
     }
+
+    // MARK: - File Lock & App Settings Backup
+
+    public func setLockedForItems(urls: [URL], lock: Bool) {
+        guard !urls.isEmpty else { return }
+        let service = itemService
+        let protected = settings.protectedDirectories
+        isPerformingOperation = true
+        operationProgressText = "\(lock ? "Locking" : "Unlocking") \(urls.count) item(s)..."
+
+        Task { [weak self] in
+            let (succeeded, failed) = await Task.detached(priority: .userInitiated) {
+                var ok = 0
+                var errs: [String] = []
+                for url in urls {
+                    do {
+                        try service.setLocked(lock, at: url, protectedDirectories: protected)
+                        ok += 1
+                    } catch {
+                        errs.append("\(url.path): \(error.localizedDescription)")
+                    }
+                }
+                return (ok, errs)
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            let summary = "\(lock ? "Locked" : "Unlocked") \(succeeded) item(s)\(failed.isEmpty ? "" : ", \(failed.count) failed")"
+            self.recordActivity(ActivityRecord(
+                operationType: lock ? .lockItem : .unlockItem,
+                summary: summary,
+                targetPaths: urls.map(\.path),
+                outcome: failed.isEmpty ? .succeeded : (succeeded > 0 ? .partialFailure : .failed),
+                errorDetails: failed
+            ))
+            self.scanCurrentDirectory()
+            self.showBanner(summary, isError: !failed.isEmpty)
+        }
+    }
+
+    public func backupAppSettings(for app: InstalledAppInfo) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let cleanName = app.name.replacingOccurrences(of: "/", with: "-")
+        let desktop = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop", isDirectory: true)
+        let zipURL = desktop.appendingPathComponent("\(cleanName)-Settings-\(formatter.string(from: Date())).zip")
+        let service = uninstallerService
+
+        isPerformingOperation = true
+        operationProgressText = "Backing up settings for \(app.name)..."
+
+        Task { [weak self] in
+            let result: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+                Result { try service.backupAppSettings(for: app, destinationURL: zipURL) }
+            }.value
+
+            guard let self else { return }
+            self.isPerformingOperation = false
+            self.operationProgressText = nil
+
+            switch result {
+            case .success(let savedURL):
+                self.recordActivity(ActivityRecord(
+                    operationType: .backupAppSettings,
+                    summary: "Backed up \(app.name) settings to \(savedURL.lastPathComponent)",
+                    targetPaths: [savedURL.path],
+                    outcome: .succeeded
+                ))
+                self.showBanner("Saved backup to Desktop/\(savedURL.lastPathComponent)", isError: false)
+            case .failure(let error):
+                self.showBanner(error.localizedDescription, isError: true)
+            }
+        }
+    }
 }
